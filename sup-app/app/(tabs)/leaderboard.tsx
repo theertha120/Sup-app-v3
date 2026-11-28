@@ -21,6 +21,7 @@ import { colours } from "@/theme/colours";
 import type { LeaderboardEntry } from "../../src/services/social/leaderboardPeriodService";
 import { displayName } from "@/src/utils/displayName";
 import { UserSupsonaAvatar } from "../../src/components/supsona/SupsonaAvatar";
+import UserProfilePopup, { type PopupUser } from "@/src/components/social/UserProfilePopup";
 
 type Scope = "everyone" | "friends";
 
@@ -56,6 +57,8 @@ export default function LeaderboardScreen() {
       scrollRef.current?.scrollTo({ y: 0, animated: true });
     }
   }, [tutorialStep]);
+  // Later tips scroll themselves into view, just above what they point at.
+  const scrollToTip = (y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
   const { bottom: bottomInset } = useSafeAreaInsets();
   const scrollPaddingBottom = NAV_BAR_HEIGHT + NAV_BOTTOM_OFFSET + bottomInset + 16;
 
@@ -65,6 +68,8 @@ export default function LeaderboardScreen() {
   });
 
   const [scope, setScope] = useState<Scope>("everyone");
+  // The user whose profile popup is open (tap a podium slot or rank chip).
+  const [profileUser, setProfileUser] = useState<PopupUser | null>(null);
   const {
     entries,
     ownEntry,
@@ -96,23 +101,10 @@ export default function LeaderboardScreen() {
         <HeaderBar />
 
         {tutorialStep === "community-tip" && (
-          <View style={styles.tutorialTip}>
-            <Image
-              source={require("../../assets/images/mascot_tutorial.png")}
-              style={styles.tutorialTipMascot}
-              resizeMode="contain"
-            />
-            <View style={styles.tutorialTipTextWrap}>
-              <Text style={styles.tutorialTipText}>
-                see how your xp stacks up against the community!
-              </Text>
-              <TutorialActions>
-                <PressFeedback feedback="link" onPress={() => setTutorialStep("add-friends-tip")}>
-                  <Text style={styles.tutorialTipNext}>next {'>>'}</Text>
-                </PressFeedback>
-              </TutorialActions>
-            </View>
-          </View>
+          <TutorialTip
+            text="see how your xp stacks up against the community!"
+            onNext={() => setTutorialStep("community-scope-tip")}
+          />
         )}
 
         <RefreshButton
@@ -120,8 +112,15 @@ export default function LeaderboardScreen() {
           isRefreshing={isRefreshing}
           lastUpdatedAt={lastUpdatedAt}
         />
+        {tutorialStep === "community-scope-tip" && (
+          <TutorialTip
+            text="switch between everyone and just your friends."
+            onNext={() => setTutorialStep("community-podium-tip")}
+            onLayout={scrollToTip}
+          />
+        )}
         {/* Scope toggle — everyone vs friends only */}
-        <View style={styles.scopeToggle}>
+        <View style={[styles.scopeToggle, tutorialStep === "community-scope-tip" && styles.scopeToggleHighlighted]}>
           {(["everyone", "friends"] as Scope[]).map((s) => (
             <PressFeedback
               key={s}
@@ -139,6 +138,15 @@ export default function LeaderboardScreen() {
             </PressFeedback>
           ))}
         </View>
+
+        {tutorialStep === "community-podium-tip" && (
+          <TutorialTip
+            text="these are today's top xp earners. tap anyone to see their profile!"
+            // The full leaderboard button only shows when there's a leaderboard.
+            onNext={() => setTutorialStep(showLeaderboard ? "community-full-tip" : "go-profile-tip")}
+            onLayout={scrollToTip}
+          />
+        )}
 
         {error && entries.length > 0 && <Text style={styles.loadingText}>{error}</Text>}
         {isLoading ? (
@@ -163,6 +171,7 @@ export default function LeaderboardScreen() {
                   badgeColor={BADGE_COLORS.bronze}
                   style={styles.podiumThird}
                   isCurrentUser={userId === top3[2].user.id}
+                  onPress={() => setProfileUser(top3[2].user)}
                 />
               )}
               {top3[1] && (
@@ -173,6 +182,7 @@ export default function LeaderboardScreen() {
                   badgeColor={BADGE_COLORS.silver}
                   style={styles.podiumSecond}
                   isCurrentUser={userId === top3[1].user.id}
+                  onPress={() => setProfileUser(top3[1].user)}
                 />
               )}
               {top3[0] && (
@@ -184,6 +194,7 @@ export default function LeaderboardScreen() {
                   style={styles.podiumFirst}
                   nameStyle={styles.podiumFirstName}
                   isCurrentUser={userId === top3[0].user.id}
+                  onPress={() => setProfileUser(top3[0].user)}
                 />
               )}
             </View>
@@ -197,6 +208,7 @@ export default function LeaderboardScreen() {
                     rank={entry.rank}
                     entry={entry}
                     isCurrentUser={userId ? entry.user.id === userId : false}
+                    onPress={() => setProfileUser(entry.user)}
                   />
                 ))}
               </View>
@@ -205,16 +217,27 @@ export default function LeaderboardScreen() {
             {/* ── your rank ── */}
             {showOwnRankCard && ownEntry && (
               <View style={[styles.list, styles.ownRankList]}>
-                <LeaderboardChip rank={ownEntry.rank} entry={ownEntry} isCurrentUser />
+                <LeaderboardChip rank={ownEntry.rank} entry={ownEntry} isCurrentUser onPress={() => setProfileUser(ownEntry.user)} />
               </View>
             )}
           </>
         )}
 
         {/* ── See full leaderboard ── */}
+        {tutorialStep === "community-full-tip" && (
+          <TutorialTip
+            text="tap here to see everyone's rank for today or this week."
+            onNext={() => setTutorialStep("go-profile-tip")}
+            onLayout={scrollToTip}
+            style={styles.tutorialTipAboveButton}
+          />
+        )}
         {showLeaderboard && (
           <PressFeedback
-            style={styles.fullLeaderboardButton}
+            style={[
+              styles.fullLeaderboardButton,
+              tutorialStep === "community-full-tip" && styles.fullLeaderboardButtonHighlighted,
+            ]}
             onPress={() =>
               router.push({ pathname: "/leaderboard-full", params: { period: SUMMARY_PERIOD } })
             }
@@ -223,8 +246,38 @@ export default function LeaderboardScreen() {
           </PressFeedback>
         )}
       </ScrollView>
+      <UserProfilePopup
+        user={profileUser}
+        isCurrentUser={!!profileUser && profileUser.id === userId}
+        onClose={() => setProfileUser(null)}
+      />
     </View>
     </CommunityFonts.Provider>
+  );
+}
+
+function TutorialTip({ text, onNext, onLayout, style }: {
+  text: string;
+  onNext: () => void;
+  onLayout?: (y: number) => void;
+  style?: any;
+}) {
+  return (
+    <View style={[styles.tutorialTip, style]} onLayout={onLayout && ((e) => onLayout(e.nativeEvent.layout.y))}>
+      <Image
+        source={require("../../assets/images/mascot_tutorial.png")}
+        style={styles.tutorialTipMascot}
+        resizeMode="contain"
+      />
+      <View style={styles.tutorialTipTextWrap}>
+        <Text style={styles.tutorialTipText}>{text}</Text>
+        <TutorialActions>
+          <PressFeedback feedback="link" onPress={onNext}>
+            <Text style={styles.tutorialTipNext}>next {'>>'}</Text>
+          </PressFeedback>
+        </TutorialActions>
+      </View>
+    </View>
   );
 }
 
@@ -236,11 +289,18 @@ interface PodiumSlotProps {
   style?: any;
   nameStyle?: any;
   isCurrentUser: boolean;
+  onPress: () => void;
 }
 
-function PodiumSlot({ entry, rank, size, badgeColor, style, nameStyle, isCurrentUser }: PodiumSlotProps) {
+function PodiumSlot({ entry, rank, size, badgeColor, style, nameStyle, isCurrentUser, onPress }: PodiumSlotProps) {
   return (
-    <View style={[styles.podiumSlot, style]}>
+    <PressFeedback
+      feedback="scale"
+      onPress={onPress}
+      style={[styles.podiumSlot, style]}
+      accessibilityRole="button"
+      accessibilityLabel={`see ${isCurrentUser ? "your" : `${displayName(entry.user)}'s`} profile`}
+    >
       <View style={{ width: size, height: size }}>
         <UserSupsonaAvatar
           avatar={entry.user.avatar}
@@ -258,7 +318,7 @@ function PodiumSlot({ entry, rank, size, badgeColor, style, nameStyle, isCurrent
       >
         {isCurrentUser ? "You" : displayName(entry.user)}
       </Text>
-    </View>
+    </PressFeedback>
   );
 }
 
@@ -266,12 +326,19 @@ interface LeaderboardChipProps {
   rank: number;
   entry: LeaderboardEntry;
   isCurrentUser: boolean;
+  onPress: () => void;
 }
 
-function LeaderboardChip({ rank, entry, isCurrentUser }: LeaderboardChipProps) {
+function LeaderboardChip({ rank, entry, isCurrentUser, onPress }: LeaderboardChipProps) {
   const badgeColor = isCurrentUser ? BADGE_COLORS.currentUser : BADGE_COLORS.default;
   return (
-    <View style={styles.chip}>
+    <PressFeedback
+      feedback="scale"
+      onPress={onPress}
+      style={styles.chip}
+      accessibilityRole="button"
+      accessibilityLabel={`see ${isCurrentUser ? "your" : `${displayName(entry.user)}'s`} profile`}
+    >
       <View style={styles.chipAvatarWrap}>
         <UserSupsonaAvatar
           avatar={entry.user.avatar}
@@ -286,7 +353,7 @@ function LeaderboardChip({ rank, entry, isCurrentUser }: LeaderboardChipProps) {
       <Text style={[styles.chipName, isCurrentUser && styles.chipNameCurrentUser]}>
         {isCurrentUser ? "You" : displayName(entry.user)}
       </Text>
-    </View>
+    </PressFeedback>
   );
 }
 
@@ -309,6 +376,12 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(63, 36, 131, 0.08)",
     borderRadius: 18,
     padding: 4,
+  },
+  // Same size as the toggle: the border takes the place of its padding.
+  scopeToggleHighlighted: {
+    padding: 1,
+    borderWidth: 3,
+    borderColor: "#5222AE",
   },
   scopeButton: {
     flex: 1,
@@ -496,6 +569,16 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 999,
     backgroundColor: "rgba(255,255,255,0.55)",
+  },
+  fullLeaderboardButtonHighlighted: {
+    paddingHorizontal: 21,
+    paddingVertical: 9,
+    borderWidth: 3,
+    borderColor: "#5222AE",
+  },
+  tutorialTipAboveButton: {
+    marginTop: 28,
+    marginBottom: -14, // the button's own marginTop then leaves a 14px gap
   },
   fullLeaderboardButtonText: {
     fontFamily: "Agrandir-Regular",

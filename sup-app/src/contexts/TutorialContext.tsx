@@ -18,6 +18,11 @@ export type TutorialStep =
   | "end-session-tip"
   | "stats-tip"
   | "community-tip"
+  | "community-scope-tip"
+  | "community-podium-tip"
+  | "community-full-tip"
+  | "profile-tip"
+  | "profile-overview-tip"
   | "add-friends-tip"
   | "header-settings-tip"
   | "header-sensor-tip"
@@ -31,6 +36,7 @@ export type TutorialStep =
   | "go-desk-tip"
   | "go-stats-tip"
   | "go-community-tip"
+  | "go-profile-tip"
   | null;
 
 interface TutorialContextType {

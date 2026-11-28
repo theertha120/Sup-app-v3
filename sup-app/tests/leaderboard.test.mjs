@@ -201,7 +201,7 @@ function renderFull(view, fonts = true) {
     useLeaderboard: () => view, require: () => 1,
     Animated: { Value: class { setValue() {} }, timing: () => ({ start() {} }), View: 'AnimatedView' },
     View: 'View', Text: 'Text', FlatList: 'FlatList', PressFeedback: 'PressFeedback', Ionicons: 'Ionicons',
-    HeaderBar: 'HeaderBar', RefreshButton: 'RefreshButton', BackgroundBlobs: 'BackgroundBlobs', LeaderboardRow: 'LeaderboardRow',
+    HeaderBar: 'HeaderBar', RefreshButton: 'RefreshButton', BackgroundBlobs: 'BackgroundBlobs', LeaderboardRow: 'LeaderboardRow', UserProfilePopup: 'UserProfilePopup',
     CommunityFonts: { Provider: 'Fonts' }, styles: {}, PRIMARY_TEXT: '#000', PERIODS: [{ key: 'day', label: 'Day' }, { key: 'week', label: 'Week' }],
   };
   const js = ts.transpile(screen.getText(source).replace('export default ', ''), { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 });
@@ -244,7 +244,7 @@ test('Community renders a loading message and header without waiting for fonts',
     useSafeAreaInsets: () => ({ bottom: 0 }), useFonts: () => [false], require: () => 1,
     useLeaderboard: () => ({ entries: [], ownEntry: null, friendCount: 0, isLoading: true, error: null }),
     View: 'View', Text: 'Text', ScrollView: 'ScrollView', PressFeedback: 'PressFeedback',
-    HeaderBar: 'HeaderBar', RefreshButton: 'RefreshButton', BackgroundBlobs: 'BackgroundBlobs',
+    HeaderBar: 'HeaderBar', RefreshButton: 'RefreshButton', BackgroundBlobs: 'BackgroundBlobs', UserProfilePopup: 'UserProfilePopup',
     CommunityFonts: { Provider: 'Fonts' }, styles: {}, NAV_BAR_HEIGHT: 72, NAV_BOTTOM_OFFSET: 25, SUMMARY_PERIOD: 'day',
   };
   const js = ts.transpile(fn.getText(file).replace('export default ', ''), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React });

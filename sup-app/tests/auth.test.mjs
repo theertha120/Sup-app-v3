@@ -398,7 +398,7 @@ test('updating your profile trims input, maps avatar → avatar_url, only target
   assert.equal(eqs(q).id, 'me');
   assert.equal(updated.name, 'Ana B');
   assert.deepEqual(seen, ['Ana B']);
-  assert.equal(p.storage.store.get('sup_app_supsona_me'), '  supsona:1 ', 'avatar is cached locally too');
+  assert.equal(p.storage.store.get('sup_app_supsona_me'), 'supsona:1', 'avatar is cached locally too, as the database saved it');
   unsubscribe();
   await p.svc.updateCurrentUserProfile({ name: 'Again' });
   assert.deepEqual(seen, ['Ana B'], 'unsubscribed listeners are not called');
@@ -416,6 +416,35 @@ test('invalid profile updates are rejected before reaching the database', async 
 test('a permission (RLS) failure becomes a clear message', async () => {
   const p = profileService({ respond: () => ({ data: null, error: { code: '42501', message: 'permission denied for table profiles' } }) });
   await assert.rejects(p.svc.updateCurrentUserProfile({ name: 'X' }), /You can only update your own profile/);
+});
+
+test('a failed avatar or username save keeps nothing on the phone and tells no one', async () => {
+  for (const [error, pattern] of [
+    [{ message: 'TypeError: Network request failed' }, /not saved/],
+    [{ code: '42501', message: 'permission denied for table profiles' }, /You can only update your own profile/],
+    [{ code: '23505', message: 'duplicate key value violates unique constraint' }, /duplicate key/],
+    [{ code: 'XX000', message: 'boom' }, /boom/],
+  ]) {
+    for (const update of [(svc) => svc.updateCurrentUserProfile({ avatar: 'supsona:new', username: 'newname' }),
+      (svc) => svc.updateUserProfile('me', { avatar: 'supsona:new', username: 'newname' })]) {
+      const p = profileService({ respond: () => ({ data: null, error }), storage: fakeAsyncStorage({ sup_app_supsona_me: 'supsona:old' }) });
+      const seen = [];
+      p.svc.subscribeToProfileUpdates((prof) => seen.push(prof));
+      await assert.rejects(update(p.svc), (e) => pattern.test(e.message));
+      assert.equal(p.storage.store.get('sup_app_supsona_me'), 'supsona:old', 'the old phone copy stays');
+      assert.deepEqual(seen, [], 'no screen shows the unsaved change');
+    }
+  }
+});
+
+test('save failures get a message that says what to do', () => {
+  const p = profileService();
+  const msg = p.svc.profileSaveErrorMessage;
+  assert.match(msg(new p.svc.ProfileSaveError('network', 'x'), 'avatar'), /couldn't save your avatar\. check your internet connection/);
+  assert.match(msg(new Error('TypeError: Network request failed'), 'username'), /check your internet connection/);
+  assert.match(msg(new p.svc.ProfileSaveError('permission', 'x'), 'avatar'), /signing out and back in/);
+  assert.equal(msg({ code: '23505', message: 'duplicate' }, 'username'), 'that username is taken, try another one');
+  assert.equal(msg(new Error('No profile returned'), 'avatar'), "couldn't save your avatar, please try again.");
 });
 
 test('clearing the avatar stores null and removes the local copy', async () => {

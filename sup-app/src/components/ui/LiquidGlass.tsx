@@ -2,6 +2,7 @@ import PressFeedback from "@/src/components/ui/PressFeedback";
 import React from "react";
 import { View, useWindowDimensions, StyleSheet, Image, Text } from "react-native";
 import { BlurView } from "expo-blur";
+import { Ionicons } from "@expo/vector-icons";
 import Svg, { Rect } from "react-native-svg";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +30,7 @@ const NAV_PROMPTS: Partial<Record<NonNullable<TutorialStep>, {
   "go-desk-tip":      { route: "desk",        text: "now tap desk mode in the navbar.",                    firstStep: "figure-tip" },
   "go-stats-tip":     { route: "stats",       text: "now tap stats in the navbar to see your progress.",   firstStep: "stats-tip" },
   "go-community-tip": { route: "leaderboard", text: "now tap the community tab in the navbar.",            firstStep: "community-tip" },
+  "go-profile-tip":   { route: "profile",     text: "now tap profile in the navbar to see your profile.",  firstStep: "profile-tip" },
 };
 
 const ROUTE_TO_TAB: Record<string, NavbarTab> = {
@@ -168,6 +170,8 @@ export default function LiquidGlass({
                     style={{ width: 24, height: 24, tintColor: isFocused ? "#111" : "#888" }}
                     resizeMode="contain"
                   />
+                ) : route.name === "profile" ? (
+                  <Ionicons name="person" size={23} color={isFocused ? "#111" : "#888"} />
                 ) : (
                   <ExerciseIcon color={isFocused ? "#111" : "#888"} />
                 )}
