@@ -17,6 +17,7 @@ import { displayName, normalizeUsername } from "../../utils/displayName";
 import {
   fetchUserProfile,
   updateUserProfile,
+  profileSaveErrorMessage,
   isUsernameTaken,
   userProfileToUser,
   type ProfileUpdateInput,
@@ -159,9 +160,7 @@ export default function ProfileModal({
       setEditedName("");
     } catch (err) {
       console.error("[ProfileModal] Save error", err);
-      setError(
-        err instanceof Error ? err.message : "Failed to save changes. Please try again."
-      );
+      setError(profileSaveErrorMessage(err, "username"));
     } finally {
       setIsSaving(false);
     }

@@ -23,7 +23,30 @@ async function setLocalSupsona(userId: string, value: string | null): Promise<vo
     }
   } catch (e) {
     console.warn("[profile] Failed to save supsona locally", e);
+    // An older copy would hide the one just saved to the database.
+    try { await AsyncStorage.removeItem(LOCAL_SUPSONA_KEY_PREFIX + userId); } catch {}
   }
+}
+
+/** Why an avatar / username save failed. Nothing was saved, on the phone or in the database. */
+export class ProfileSaveError extends Error {
+  constructor(public kind: "network" | "permission", message: string) {
+    super(message);
+    this.name = "ProfileSaveError";
+  }
+}
+
+const NETWORK_ERROR = /network request failed|failed to fetch|fetch failed|network/i;
+
+/** The message to show when saving the avatar or username failed. */
+export function profileSaveErrorMessage(err: unknown, what: "avatar" | "username"): string {
+  const e = err as { code?: string; message?: string; kind?: string } | null;
+  if (e?.code === "23505" && what === "username") return "that username is taken, try another one";
+  if (e?.kind === "network" || NETWORK_ERROR.test(e?.message ?? "")) {
+    return `couldn't save your ${what}. check your internet connection and try again.`;
+  }
+  if (e?.kind === "permission") return `couldn't save your ${what}. try signing out and back in.`;
+  return `couldn't save your ${what}, please try again.`;
 }
 
 /**
@@ -100,11 +123,6 @@ export type ProfileUpdateInput = {
   avatar?: string | null;
 };
 
-const localProfileOverrides = new Map<
-  string,
-  Pick<User, "name" | "username" | "avatar">
->();
-
 type ProfileSaveMode = "remote" | "local_offline";
 let lastProfileSaveMode: ProfileSaveMode = "remote";
 
@@ -138,31 +156,6 @@ export function consumeLastProfileSaveMode(): ProfileSaveMode {
 
 function getMockUserById(userId: string): User | undefined {
   return undefined;
-}
-
-function applyLocalProfileOverride(userId: string, updates: ProfileUpdateInput): void {
-  const current = getMockUserById(userId);
-  if (!current) return;
-
-  const nextName =
-    typeof updates.name === "string" && updates.name.trim().length > 0
-      ? updates.name.trim()
-      : current.name;
-
-  let nextAvatar = current.avatar;
-  if (Object.prototype.hasOwnProperty.call(updates, "avatar")) {
-    if (updates.avatar === null) {
-      nextAvatar = undefined;
-    } else if (typeof updates.avatar === "string") {
-      nextAvatar = updates.avatar.trim() || undefined;
-    }
-  }
-
-  localProfileOverrides.set(userId, {
-    name: nextName,
-    username: updates.username?.trim() || undefined,
-    avatar: nextAvatar,
-  });
 }
 
 /**
@@ -229,19 +222,6 @@ function mapRowToUserProfile(row: ProfileRow): UserProfile {
     lastActivityDate: row.last_activity_date ?? "",
     weeklyAvgPoints: Number(row.weekly_avg_points) || 0,
     createdAt: row.created_at,
-  };
-}
-
-function userToUserProfile(user: User): UserProfile {
-  return {
-    id: user.id,
-    name: user.name,
-    username: user.username,
-    avatar: user.avatar,
-    currentStreak: user.currentStreak,
-    lastActivityDate: user.lastActivityDate,
-    weeklyAvgPoints: user.weeklyAvgPoints,
-    createdAt: undefined,
   };
 }
 
@@ -452,11 +432,6 @@ export async function updateCurrentUserProfile(
     return fetchCurrentUserProfileWithStats();
   }
 
-  // Persist supsona (avatar) locally as a cache copy for this user
-  if (Object.prototype.hasOwnProperty.call(updates, "avatar")) {
-    await setLocalSupsona(userId, updates.avatar ?? null);
-  }
-
   const { data, error } = await supabase
     .from("profiles")
     .update(payload)
@@ -470,26 +445,15 @@ export async function updateCurrentUserProfile(
     console.warn("[profile] Failed to update profile (Supabase)", error);
     console.error("[profile] Failed to update profile", error);
 
-    const isNetworkError = /network request failed|failed to fetch|fetch failed|network/i.test(
-      error.message ?? ""
-    );
-    if (isNetworkError) {
-      lastProfileSaveMode = "local_offline";
-      console.warn(
-        "[profile] Supabase is unreachable right now. Your profile changes were saved locally (offline mode)."
-      );
-      applyLocalProfileOverride(userId, updates);
-      const locallyUpdated = getMockUserById(userId);
-      if (locallyUpdated) {
-        const fallbackProfile = userToUserProfile(locallyUpdated);
-        notifyProfileUpdated(fallbackProfile);
-        return fallbackProfile;
-      }
+    // Not saved anywhere: the phone copy is only written after the database.
+    if (NETWORK_ERROR.test(error.message ?? "")) {
+      throw new ProfileSaveError("network", "Supabase is unreachable; the profile change was not saved.");
     }
     
     // Provide helpful error message for RLS policy issues
     if (error.code === "42501" || error.message?.includes("permission denied") || error.message?.includes("policy")) {
-      throw new Error(
+      throw new ProfileSaveError(
+        "permission",
         "Update blocked: You can only update your own profile. Authentication may be required."
       );
     }
@@ -497,6 +461,12 @@ export async function updateCurrentUserProfile(
   }
 
   lastProfileSaveMode = "remote";
+
+  // Persist supsona (avatar) locally as a cache copy for this user, once the
+  // database has it (the saved value, so the two always match).
+  if (Object.prototype.hasOwnProperty.call(updates, "avatar")) {
+    await setLocalSupsona(userId, (data as ProfileRow).avatar_url ?? null);
+  }
 
   const updatedProfile = mapRowToUserProfile(data as ProfileRow);
   notifyProfileUpdated(updatedProfile);
@@ -697,11 +667,6 @@ export async function updateUserProfile(
     return fetchUserProfile(userId);
   }
 
-  // Persist supsona (avatar) locally as a cache copy for this user
-  if (updates.avatar !== undefined) {
-    await setLocalSupsona(userId, updates.avatar ?? null);
-  }
-
   // Perform update (restricted to current user via RLS)
   const { data, error } = await supabase
     .from("profiles")
@@ -716,27 +681,15 @@ export async function updateUserProfile(
       return null; // Profile not found
     }
 
-    const isNetworkError = /network request failed|failed to fetch|fetch failed|network/i.test(
-      error.message ?? ""
-    );
-    if (isNetworkError) {
-      lastProfileSaveMode = "local_offline";
-      console.warn(
-        "[profile] Supabase is unreachable right now. Your profile changes were saved locally (offline mode)."
-      );
-      applyLocalProfileOverride(userId, updates);
-      const locallyUpdated = getMockUserById(userId);
-      if (!locallyUpdated) {
-        return null;
-      }
-      const fallbackProfile = userToUserProfile(locallyUpdated);
-      notifyProfileUpdated(fallbackProfile);
-      return fallbackProfile;
+    // Not saved anywhere: the phone copy is only written after the database.
+    if (NETWORK_ERROR.test(error.message ?? "")) {
+      throw new ProfileSaveError("network", "Supabase is unreachable; the profile change was not saved.");
     }
     
     // Provide helpful error message for RLS policy issues
     if (error.code === "42501" || error.message?.includes("permission denied") || error.message?.includes("policy")) {
-      throw new Error(
+      throw new ProfileSaveError(
+        "permission",
         "Update blocked: You can only update your own profile. Authentication may be required."
       );
     }
@@ -745,6 +698,12 @@ export async function updateUserProfile(
   }
 
   lastProfileSaveMode = "remote";
+
+  // Persist supsona (avatar) locally as a cache copy for this user, once the
+  // database has it.
+  if (updates.avatar !== undefined) {
+    await setLocalSupsona(userId, (data as ProfileRow).avatar_url ?? null);
+  }
 
   const updatedProfile = mapRowToUserProfile(data as ProfileRow);
 

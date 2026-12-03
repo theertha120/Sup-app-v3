@@ -21,6 +21,7 @@ import {
   userProfileToUser,
   updateCurrentUserProfile,
   isUsernameTaken,
+  profileSaveErrorMessage,
 } from "../../../src/services/user/profileService";
 // [s'up s'core — RETIRED] import { fetchWeeklySupScore } from "../../../src/services/social/leaderboardPeriodService";
 import { fetchLevelProgress, subscribeToXpChanges } from "../../../src/services/xp/xpService";
@@ -34,8 +35,8 @@ const PRIMARY_TEXT = "#1D014A";
 const DROPDOWN_BG = "#FFFFFF";
 const DIVIDER = "#CBCBF7";
 const STREAK_COLOUR = "#EC555E";
-// ── Header tour (last steps of the app tutorial) ─────────────────────────────
-// Order: profile → settings → s'pot setup → streak, then the tutorial ends.
+// ── Header tour (last steps of the app tutorial, after the Profile page) ─────
+// Order: settings → s'pot setup → streak → profile, then the tutorial ends.
 // `slot` is the icon's position counted from the RIGHT of the icon row
 // (0 = profile, 1 = streak, 2 = s'pot setup, 3 = settings) — used to put the
 // tip's caret under the right icon.
@@ -47,9 +48,9 @@ const HEADER_TIPS: Record<HeaderTipStep, {
   next: HeaderTipStep | null; // null = last tip, ends the tutorial
 }> = {
   "add-friends-tip": {
-    text: "tap your profile to add friends, see your XP level, edit your username or log out.",
+    text: "tap this icon to add friends, see your XP level, edit your username or log out.",
     slot: 0,
-    next: "header-settings-tip",
+    next: null,
   },
   "header-settings-tip": {
     text: "settings - you can replay this tutorial here anytime.",
@@ -64,7 +65,7 @@ const HEADER_TIPS: Record<HeaderTipStep, {
   "header-streak-tip": {
     text: "this is your streak. do sessions every day to keep it going!",
     slot: 1,
-    next: null,
+    next: "add-friends-tip",
   },
 };
 
@@ -224,14 +225,14 @@ export default function HeaderBar({ logoSize = 50 }: HeaderBarProps) {
       }
     }
     try {
+      // Resolves only once the database has it (null = signed out, not saved).
       const updatedProfile = await updateCurrentUserProfile({ username: trimmed });
-      if (updatedProfile) {
-        setUsername(displayName(userProfileToUser(updatedProfile), trimmed));
-      }
+      if (!updatedProfile) throw new Error("No profile returned");
+      setUsername(displayName(userProfileToUser(updatedProfile), trimmed));
       showToast("username updated", "success");
     } catch (err) {
       console.error("[HeaderBar] Failed to update username", err);
-      showToast("couldn't update username, try again", "error");
+      showToast(profileSaveErrorMessage(err, "username"), "error");
     }
     setEditingUsername(false);
   };

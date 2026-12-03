@@ -45,7 +45,15 @@ export default function TutorialActions({ children, hideSkip = false }: Tutorial
         setTutorialStep("go-community-tip");
         break;
       case "community-tip":
-        setTutorialStep("add-friends-tip");
+      case "community-scope-tip":
+      case "community-podium-tip":
+      case "community-full-tip":
+        setTutorialStep("go-profile-tip");
+        break;
+      // Profile is the last page; skipping it goes on to the header tour.
+      case "profile-tip":
+      case "profile-overview-tip":
+        setTutorialStep("header-settings-tip");
         break;
       case "add-friends-tip":
       case "header-settings-tip":
@@ -63,6 +71,7 @@ export default function TutorialActions({ children, hideSkip = false }: Tutorial
       case "go-desk-tip":
       case "go-stats-tip":
       case "go-community-tip":
+      case "go-profile-tip":
         break;
     }
   };

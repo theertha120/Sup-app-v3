@@ -27,6 +27,7 @@ import {
 } from "../../services/social/friendService";
 import { fetchLeaderboardByStreak } from "../../services/social/leaderboardService";
 import { useToast } from "../../contexts/ToastContext";
+import UserProfilePopup, { type PopupUser } from "../social/UserProfilePopup";
 
 const PRIMARY_TEXT = "#1D014A";
 const { height: SCREEN_H } = Dimensions.get("window");
@@ -52,6 +53,8 @@ export default function FriendsModal({ visible, onClose, currentUserId }: Friend
   // Guards against a fast double-tap on "Send" firing two requests to the
   // same person before the optimistic update re-renders the button as "Cancel".
   const sendingToRef = useRef<Set<string>>(new Set());
+  // The user whose profile popup is open (tap a person's name or avatar).
+  const [profileUser, setProfileUser] = useState<PopupUser | null>(null);
 
   // Load the user roster whenever the modal opens
   useEffect(() => {
@@ -286,13 +289,21 @@ export default function FriendsModal({ visible, onClose, currentUserId }: Friend
                         const status = getFriendStatusForUserId(user.id);
                         return (
                           <View key={user.id} style={styles.userRow}>
-                            <View style={styles.avatar}>
-                              <Text style={styles.avatarText}>{getInitials(displayName(user))}</Text>
-                            </View>
-                            <View style={styles.userInfo}>
-                              <Text style={styles.userName}>{displayName(user)}</Text>
-                              <Text style={styles.userStatus}>{getStatusLabel(status)}</Text>
-                            </View>
+                            <PressFeedback
+                              feedback="link"
+                              style={styles.userMain}
+                              onPress={() => setProfileUser(user)}
+                              accessibilityRole="button"
+                              accessibilityLabel="see profile"
+                            >
+                              <View style={styles.avatar}>
+                                <Text style={styles.avatarText}>{getInitials(displayName(user))}</Text>
+                              </View>
+                              <View style={styles.userInfo}>
+                                <Text style={styles.userName}>{displayName(user)}</Text>
+                                <Text style={styles.userStatus}>{getStatusLabel(status)}</Text>
+                              </View>
+                            </PressFeedback>
 
                             {status === "none" ? (
                               <PressFeedback
@@ -339,15 +350,23 @@ export default function FriendsModal({ visible, onClose, currentUserId }: Friend
                 ) : (
                   incomingRequests.map((request) => (
                     <View key={request.id} style={styles.userRow}>
-                      <View style={styles.avatar}>
-                        <Text style={styles.avatarText}>
-                          {getInitials(getUserDisplayName(request.fromUserId))}
-                        </Text>
-                      </View>
-                      <View style={styles.userInfo}>
-                        <Text style={styles.userName}>{getUserDisplayName(request.fromUserId)}</Text>
-                        <Text style={styles.userStatus}>Incoming friend request</Text>
-                      </View>
+                      <PressFeedback
+                        feedback="link"
+                        style={styles.userMain}
+                        onPress={() => setProfileUser({ id: request.fromUserId, name: getUserDisplayName(request.fromUserId) })}
+                        accessibilityRole="button"
+                        accessibilityLabel="see profile"
+                      >
+                        <View style={styles.avatar}>
+                          <Text style={styles.avatarText}>
+                            {getInitials(getUserDisplayName(request.fromUserId))}
+                          </Text>
+                        </View>
+                        <View style={styles.userInfo}>
+                          <Text style={styles.userName}>{getUserDisplayName(request.fromUserId)}</Text>
+                          <Text style={styles.userStatus}>Incoming friend request</Text>
+                        </View>
+                      </PressFeedback>
                       <PressFeedback
                         style={[styles.actionBtn, styles.acceptBtn]}
                         onPress={() => handleAcceptRequest(request.id)}
@@ -370,15 +389,23 @@ export default function FriendsModal({ visible, onClose, currentUserId }: Friend
                 ) : (
                   outgoingRequests.map((request) => (
                     <View key={request.id} style={styles.userRow}>
-                      <View style={styles.avatar}>
-                        <Text style={styles.avatarText}>
-                          {getInitials(getUserDisplayName(request.toUserId))}
-                        </Text>
-                      </View>
-                      <View style={styles.userInfo}>
-                        <Text style={styles.userName}>{getUserDisplayName(request.toUserId)}</Text>
-                        <Text style={styles.userStatus}>Request sent</Text>
-                      </View>
+                      <PressFeedback
+                        feedback="link"
+                        style={styles.userMain}
+                        onPress={() => setProfileUser({ id: request.toUserId, name: getUserDisplayName(request.toUserId) })}
+                        accessibilityRole="button"
+                        accessibilityLabel="see profile"
+                      >
+                        <View style={styles.avatar}>
+                          <Text style={styles.avatarText}>
+                            {getInitials(getUserDisplayName(request.toUserId))}
+                          </Text>
+                        </View>
+                        <View style={styles.userInfo}>
+                          <Text style={styles.userName}>{getUserDisplayName(request.toUserId)}</Text>
+                          <Text style={styles.userStatus}>Request sent</Text>
+                        </View>
+                      </PressFeedback>
                       <PressFeedback
                         style={[styles.actionBtn, styles.rejectBtn]}
                         onPress={() => handleCancelRequest(request.id)}
@@ -395,19 +422,33 @@ export default function FriendsModal({ visible, onClose, currentUserId }: Friend
                 ) : (
                   friends.map((friendId) => (
                     <View key={friendId} style={styles.userRow}>
-                      <View style={styles.avatar}>
-                        <Text style={styles.avatarText}>{getInitials(getUserDisplayName(friendId))}</Text>
-                      </View>
-                      <View style={styles.userInfo}>
-                        <Text style={styles.userName}>{getUserDisplayName(friendId)}</Text>
-                        <Text style={styles.userStatus}>Friends</Text>
-                      </View>
+                      <PressFeedback
+                        feedback="link"
+                        style={styles.userMain}
+                        onPress={() => setProfileUser({ id: friendId, name: getUserDisplayName(friendId) })}
+                        accessibilityRole="button"
+                        accessibilityLabel="see profile"
+                      >
+                        <View style={styles.avatar}>
+                          <Text style={styles.avatarText}>{getInitials(getUserDisplayName(friendId))}</Text>
+                        </View>
+                        <View style={styles.userInfo}>
+                          <Text style={styles.userName}>{getUserDisplayName(friendId)}</Text>
+                          <Text style={styles.userStatus}>Friends</Text>
+                        </View>
+                      </PressFeedback>
                     </View>
                   ))
                 )}
               </ScrollView>
         </View>
       </View>
+      {/* Inside this Modal so it opens above the friends sheet. */}
+      <UserProfilePopup
+        user={profileUser}
+        isCurrentUser={!!profileUser && profileUser.id === currentUserId}
+        onClose={() => setProfileUser(null)}
+      />
     </Modal>
   );
 }
@@ -502,6 +543,13 @@ const styles = StyleSheet.create({
     fontFamily: "Agrandir-GrandHeavy",
     fontSize: 13,
     color: "#FFFFFF",
+  },
+  // Avatar + name: one tap target that opens the profile popup.
+  userMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   userInfo: {
     flex: 1,

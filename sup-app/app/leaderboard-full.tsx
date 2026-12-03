@@ -20,6 +20,7 @@ import type {
 } from "../src/services/social/leaderboardPeriodService";
 import { displayName } from "../src/utils/displayName";
 import { UserSupsonaAvatar } from "../src/components/supsona/SupsonaAvatar";
+import UserProfilePopup, { type PopupUser } from "../src/components/social/UserProfilePopup";
 
 export { default as ErrorBoundary } from "@/src/components/ui/ScreenErrorBoundary";
 
@@ -47,6 +48,8 @@ export default function FullLeaderboardScreen() {
 
   const [period, setPeriod] = useState<LeaderboardPeriod>(initialPeriod);
   const [scope, setScope] = useState<Scope>("everyone");
+  // The user whose profile popup is open (tap a row).
+  const [profileUser, setProfileUser] = useState<PopupUser | null>(null);
   const listRef = useRef<FlatList<LeaderboardEntry>>(null);
   useEffect(() => { listRef.current?.scrollToOffset({ offset: 0, animated: false }); }, [scope, period]);
 
@@ -65,7 +68,7 @@ export default function FullLeaderboardScreen() {
   } = useLeaderboard(scope, period);
 
   const renderItem = useCallback(({ item }: { item: LeaderboardEntry }) =>
-    <LeaderboardRow rank={item.rank} entry={item} isCurrentUser={item.user.id === userId} />, [userId]);
+    <LeaderboardRow rank={item.rank} entry={item} isCurrentUser={item.user.id === userId} onOpen={setProfileUser} />, [userId]);
   const showFriends = scope !== "friends" || friendCount > 0;
   const emptyMessage = isLoading ? "Loading leaderboard…" : error
     ?? (!showFriends ? "you haven't added any friends yet — add some from the profile menu to see them here." : "No posture data for this period yet.");
@@ -154,6 +157,11 @@ export default function FullLeaderboardScreen() {
           </PressFeedback>}
         </View>}
       />
+      <UserProfilePopup
+        user={profileUser}
+        isCurrentUser={!!profileUser && profileUser.id === userId}
+        onClose={() => setProfileUser(null)}
+      />
     </View>
     </CommunityFonts.Provider>
   );
@@ -163,12 +171,20 @@ interface LeaderboardRowProps {
   rank: number;
   entry: LeaderboardEntry;
   isCurrentUser: boolean;
+  /** Opens this user's profile popup. A stable function (a state setter), so memo still holds. */
+  onOpen: (user: PopupUser) => void;
 }
 
-const LeaderboardRow = React.memo(function LeaderboardRow({ rank, entry, isCurrentUser }: LeaderboardRowProps) {
+const LeaderboardRow = React.memo(function LeaderboardRow({ rank, entry, isCurrentUser, onOpen }: LeaderboardRowProps) {
   const medal = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : null;
   return (
-    <View style={[styles.row, isCurrentUser && styles.currentUserRow]}>
+    <PressFeedback
+      feedback="scale"
+      onPress={() => onOpen(entry.user)}
+      style={[styles.row, isCurrentUser && styles.currentUserRow]}
+      accessibilityRole="button"
+      accessibilityLabel={`see ${isCurrentUser ? "your" : `${displayName(entry.user)}'s`} profile`}
+    >
       <View style={styles.rankContainer}>
         {medal ? (
           <Text style={styles.medal}>{medal}</Text>
@@ -194,7 +210,7 @@ const LeaderboardRow = React.memo(function LeaderboardRow({ rank, entry, isCurre
         {Math.round(entry.xp)} xp
         </Text>
       </View>
-    </View>
+    </PressFeedback>
   );
 });
 

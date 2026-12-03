@@ -38,6 +38,7 @@ for (const [steps, prompt] of [
   [['settings-tip', 'coaching-tip'], 'go-sensor-tip'],
   [['figure-tip', 'supdate-tip', 'end-session-tip'], 'go-stats-tip'],
   [['stats-tip'], 'go-community-tip'],
+  [['community-tip', 'community-scope-tip', 'community-podium-tip', 'community-full-tip'], 'go-profile-tip'],
 ]) {
   test(`every tip on ${steps[0]} skips to the ${prompt} prompt without navigating`, () => {
     for (const step of steps) {
@@ -47,17 +48,21 @@ for (const [steps, prompt] of [
 }
 
 test('"go to" prompts have nothing to skip', () => {
-  for (const step of ['go-home-tip', 'go-settings-tip', 'go-sensor-tip', 'go-desk-tip', 'go-stats-tip', 'go-community-tip']) {
+  for (const step of ['go-home-tip', 'go-settings-tip', 'go-sensor-tip', 'go-desk-tip', 'go-stats-tip', 'go-community-tip', 'go-profile-tip']) {
     assert.deepEqual(skip(step), []);
   }
 });
 
-test('skipping Community still shows the final start-exploring message', () => {
-  assert.deepEqual(skip('community-tip'), [['step', 'add-friends-tip']]);
+test('skipping Profile (the last page) still shows the header tour, starting at settings', () => {
+  for (const step of ['profile-tip', 'profile-overview-tip']) {
+    assert.deepEqual(skip(step), [['step', 'header-settings-tip']]);
+  }
 });
 
-test('skipping the final message finishes the tutorial without navigating', () => {
-  assert.deepEqual(skip('add-friends-tip'), [['dismiss']]);
+test('skipping any header tip finishes the tutorial without navigating', () => {
+  for (const step of ['header-settings-tip', 'header-sensor-tip', 'header-streak-tip', 'add-friends-tip']) {
+    assert.deepEqual(skip(step), [['dismiss']]);
+  }
 });
 
 // The onBeforeSkip/skipDisabled hooks were removed in 063866b; settings and

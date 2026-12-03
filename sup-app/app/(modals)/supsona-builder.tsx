@@ -1,5 +1,5 @@
 import PressFeedback from "@/src/components/ui/PressFeedback";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -32,7 +32,9 @@ import {
 import {
   fetchCurrentUserProfileWithStats,
   updateCurrentUserProfile,
+  profileSaveErrorMessage,
 } from "../../src/services/user/profileService";
+import React from "react";
 
 const OPTION_LABELS: Record<string, string> = {
   round: "Round",
@@ -82,17 +84,27 @@ export default function SupsonaBuilderScreen() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Closed with ✕ while a save was in flight: the save must not go back a second time.
+  const closedRef = useRef(false);
+  const close = () => {
+    closedRef.current = true;
+    router.back();
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setError("");
     try {
-      await updateCurrentUserProfile({ avatar: stringifySupsona(supsona) });
+      // Resolves only once the database has it (null = signed out, not saved).
+      const updated = await updateCurrentUserProfile({ avatar: stringifySupsona(supsona) });
+      if (!updated) throw new Error("No profile returned");
       showToast("Supsona saved", "success");
-      router.back();
+      if (!closedRef.current) router.back();
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Failed to save";
+      // Stay on the builder so the user can try again; nothing was saved.
+      const message = profileSaveErrorMessage(e, "avatar");
       setError(message);
-      showToast("Could not save", "error");
+      showToast(message, "error");
     } finally {
       setSaving(false);
     }
@@ -109,11 +121,19 @@ export default function SupsonaBuilderScreen() {
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-        <PressFeedback onPress={() => router.back()} style={styles.closeBtn}>
-          <Text style={styles.closeText}>✕</Text>
-        </PressFeedback>
         <Text style={styles.title}>Create your Supsona</Text>
         <Text style={styles.subtitle}>Customise your avatar</Text>
+        {/* After the title so it's drawn on top: the full-width title used to
+            cover it and take the taps. */}
+        <PressFeedback
+          onPress={close}
+          style={styles.closeBtn}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel="close"
+        >
+          <Text style={styles.closeText}>✕</Text>
+        </PressFeedback>
       </View>
 
       {/* Live preview */}
@@ -283,17 +303,18 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     position: "absolute",
-    top: 52,
-    right: 20,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    top: 46,
+    right: 14,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: "#F0F0F0",
     justifyContent: "center",
     alignItems: "center",
   },
-  closeText: { fontSize: 18, color: colours.textSecondary },
-  title: { fontSize: 24, fontWeight: "700", color: colours.textPrimary },
+  closeText: { fontSize: 20, color: colours.textSecondary },
+  // Keeps the title clear of the close button.
+  title: { fontSize: 24, fontWeight: "700", color: colours.textPrimary, paddingRight: 56 },
   subtitle: { fontSize: 14, color: colours.textSecondary, marginTop: 4 },
   previewSection: {
     alignItems: "center",
