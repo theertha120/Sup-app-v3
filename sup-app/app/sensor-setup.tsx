@@ -32,6 +32,8 @@ import { bleService, SensorSlot } from "../src/services/BLEService";
 import { Device } from "react-native-ble-plx";
 import { useAuth } from "../src/contexts/AuthContext";
 import CalibrationModal from "../src/components/modals/CalibrationModal";
+import WalkCalibrationModal from "../src/components/modals/WalkCalibrationModal";
+import ModeTabs, { TrackingMode } from "../src/components/ui/ModeTabs";
 import QRPairModal from "../src/components/modals/QRPairModal";
 import { BrandAlert, BrandAlertButton } from "../src/components/ui/BrandAlert";
 import { useTutorial } from "../src/contexts/TutorialContext";
@@ -88,13 +90,39 @@ function IdealPostureDiagram({ size = 140 }: { size?: number }) {
   );
 }
 
+// Standing mid-stride counterpart of IdealPostureDiagram, for the walk calibration tab.
+function IdealWalkDiagram({ size = 140 }: { size?: number }) {
+  const accent = colours.primary;
+  return (
+    <Svg width={size} height={size * 1.375} viewBox="0 0 160 220">
+      <Line x1="30" y1="214" x2="130" y2="214" stroke={accent} strokeWidth={4} strokeLinecap="round" opacity={0.3} />
+      {/* far leg + arm, faded */}
+      <Path d="M 80 132 L 66 170 L 56 206 L 74 208" stroke={accent} strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.4} />
+      <Path d="M 80 76 L 94 106 L 108 128" stroke={accent} strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.4} />
+      {/* near leg */}
+      <Path d="M 80 132 L 94 170 L 100 206 L 118 208" stroke={accent} strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      {/* torso */}
+      <Path d="M 80 66 L 80 132" stroke={accent} strokeWidth={14} strokeLinecap="round" fill="none" />
+      {/* near arm */}
+      <Path d="M 80 76 L 68 106 L 70 134" stroke={accent} strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      <Path d="M 80 48 L 80 66" stroke={accent} strokeWidth={8} strokeLinecap="round" fill="none" />
+      <Circle cx="80" cy="30" r="20" fill="white" stroke={accent} strokeWidth={3.5} />
+      <Circle cx="89" cy="32" r="2.5" fill={accent} />
+      <Line x1="100" y1="70"  x2="115" y2="70"  stroke="#4CAF50" strokeWidth={2} strokeLinecap="round" />
+      <Line x1="100" y1="98"  x2="115" y2="98"  stroke="#4CAF50" strokeWidth={2} strokeLinecap="round" />
+      <Line x1="100" y1="126" x2="115" y2="126" stroke="#4CAF50" strokeWidth={2} strokeLinecap="round" />
+      <Line x1="115" y1="70"  x2="115" y2="126" stroke="#4CAF50" strokeWidth={2} strokeLinecap="round" opacity={0.5} />
+    </Svg>
+  );
+}
+
 // ── Main screen ───────────────────────────────────────────────────────────────
 
 export default function SensorSetupScreen() {
   const {
     topSensor, bottomSensor,
     discoveredDevices, isScanning,
-    calibration, clinicalBaseline,
+    calibration, clinicalBaseline, walkCalibration, walkBaseline,
     scan, connect, disconnect,
     bothConnected, isNeutralCalibrated,
   } = useIMUContext();
@@ -116,6 +144,12 @@ export default function SensorSetupScreen() {
 
   const [assigningSlot,    setAssigningSlot]    = useState<SensorSlot | null>(null);
   const [showCalibModal,   setShowCalibModal]   = useState(false);
+  const [showWalkCalibModal, setShowWalkCalibModal] = useState(false);
+  const [calibMode,        setCalibMode]        = useState<TrackingMode>("desk");
+  // The calibration tutorial tip is about desk calibration — keep that tab showing during it.
+  useEffect(() => {
+    if (tutorialStep === "calibrate-tip") setCalibMode("desk");
+  }, [tutorialStep]);
   const [showQRPairModal,  setShowQRPairModal]  = useState(false);
   const [savedTop,         setSavedTop]         = useState<SavedDevice | null>(null);
   const [savedBottom,      setSavedBottom]      = useState<SavedDevice | null>(null);
@@ -454,8 +488,8 @@ export default function SensorSetupScreen() {
   const calibrationTipText = !bothConnected
     ? "don't have your s'pots right now? you can skip for now and calibrate later when both sensors are connected."
     : calibration.isComplete
-      ? "you're already calibrated. you can still re-calibrate anytime later."
-      : "this is a one-time calibration that personalises how we determine your posture states, in real time.";
+      ? "you're already calibrated for s'it. you can re-calibrate anytime, and use the s'troll tab to calibrate for walking."
+      : "this is a one-time calibration for s'it that personalises how we read your sitting posture in real time. you can calibrate s'troll (walking) later from the s'troll tab.";
 
   // ── Unified s'pots summary ────────────────────────────────────────────────
   //
@@ -498,6 +532,7 @@ export default function SensorSetupScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <CalibrationModal visible={showCalibModal} onClose={() => setShowCalibModal(false)} />
+      <WalkCalibrationModal visible={showWalkCalibModal} onClose={() => setShowWalkCalibModal(false)} />
       <BrandAlert
         visible={showPlacementCheck}
         title="s'pot placement check"
@@ -740,6 +775,57 @@ export default function SensorSetupScreen() {
         {/* Calibration section */}
         <View style={[styles.card, tutorialStep === "calibrate-tip" && styles.tutorialHighlight]}>
           <Text style={styles.cardTitle}>posture calibration</Text>
+          <ModeTabs mode={calibMode} onChange={setCalibMode} />
+
+          {calibMode === "walk" ? (
+            <>
+              <Text style={styles.cardDesc}>
+                6-step calibration: your standing range of motion, plus how you walk, so s'up can tell
+                when you're standing still or walking and check your form while you walk.
+              </Text>
+              <View style={styles.calibrateContent}>
+                <IdealWalkDiagram size={110} />
+                <View style={styles.calibrateRight}>
+                  <View style={styles.checklistSmall}>
+                    {["stand tall and still", "max forward lean", "max backward lean", "max right lean", "max left lean", "walk naturally"].map((t, i) => (
+                      <View key={t} style={styles.checkRowSmall}>
+                        <Ionicons
+                          name={walkCalibration.stepComplete[i] ? "checkmark-circle" : "ellipse-outline"}
+                          size={14}
+                          color={walkCalibration.stepComplete[i] ? "#4CAF50" : "#ccc"}
+                        />
+                        <Text style={styles.checkTextSmall}>{t}</Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  <PressFeedback
+                    style={[
+                      styles.calibrateBtn,
+                      !bothConnected && { opacity: 0.4 },
+                      walkCalibration.isComplete && { backgroundColor: colours.primary, borderColor: colours.primary },
+                    ]}
+                    onPress={() => bothConnected && setShowWalkCalibModal(true)}
+                    disabled={!bothConnected}
+                  >
+                    <Ionicons name="sync-outline" size={16} color={walkCalibration.isComplete ? "#fff" : colours.primary} />
+                    <Text style={[styles.calibrateBtnText, walkCalibration.isComplete && { color: "#fff" }]}>
+                      {walkCalibration.isComplete ? "re-calibrate" : "calibrate now"}
+                    </Text>
+                  </PressFeedback>
+
+                  {walkCalibration.isComplete && walkBaseline && (
+                    <Text style={styles.calibratedNote}>
+                      ✓ calibrated {new Date(walkBaseline.capturedAt).toLocaleDateString()}
+                    </Text>
+                  )}
+                  {!bothConnected && (
+                    <Text style={styles.disabledNote}>connect both s'pots first</Text>
+                  )}
+                </View>
+              </View>
+            </>
+          ) : (<>
           <Text style={styles.cardDesc}>
             5-position calibration captures your personal range of motion in all directions.
             scores are relative to your body, not a population average.
@@ -810,6 +896,7 @@ export default function SensorSetupScreen() {
               ))}
             </View>
           )}
+          </>)}
         </View>
 
         {/* Placement guide */}

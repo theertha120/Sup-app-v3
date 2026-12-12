@@ -69,7 +69,7 @@ test('posture thresholds are never personalised from calibrated ranges', () => {
 });
 
 test('posture_daily dates come from the device-local day helper, not toISOString()', () => {
-  for (const f of ['src/services/posture/postureSyncService.ts', 'src/contexts/IMUContext.tsx', 'app/(tabs)/stats.tsx']) {
+  for (const f of ['src/services/posture/postureSyncService.ts', 'src/services/posture/strollSyncService.ts', 'src/contexts/IMUContext.tsx', 'app/(tabs)/stats.tsx']) {
     assert.doesNotMatch(code(f), /toISOString\(\)\.slice\(0,\s*10\)|toISOString\(\)\.split\("T"\)/, f);
   }
 });

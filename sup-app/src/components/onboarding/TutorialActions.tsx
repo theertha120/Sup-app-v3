@@ -36,6 +36,7 @@ export default function TutorialActions({ children, hideSkip = false }: Tutorial
       case "coaching-tip":
         setTutorialStep("go-sensor-tip");
         break;
+      case "modes-tip":
       case "figure-tip":
       case "supdate-tip":
       case "end-session-tip":

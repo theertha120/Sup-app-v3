@@ -3,11 +3,16 @@
 // calibration tests.
 import { fakeAsyncStorage, fakeClock, imuPacket, loadTs, miniReact, quietConsole } from './harness.mjs';
 
-export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage() } = {}) {
+// `autoDesk`: connecting a s'pot also picks s'it, like a user tapping "start s'it"
+// straight after connecting — the setup every pre-mode-picker test assumes.
+// Pass false to test mode selection itself.
+export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), autoDesk = true } = {}) {
   const clock = fakeClock(new Date(2026, 10, 13, 9, 0).getTime());
   const { react, mount } = miniReact();
   const calls = { start: [], end: [], snapshot: [], rebuild: [], xp: [], alerts: [], dismissed: [], cancelReconnect: [], confirmReconnect: [],
-    tracking: [], watchdog: [], orphaned: [] };
+    tracking: [], watchdog: [], orphaned: [],
+    strollStart: [], strollSnapshot: [], strollEnd: [], strollRebuild: [] };
+  let strollSeq = 0;
   let sessionSeq = 0;
   const ble = { callbacks: null };
   const bleService = {
@@ -28,6 +33,12 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage() } = {
     rebuildDailyFromSessions: async (uid, dateKey) => { calls.rebuild.push([uid, dateKey]); },
     closeOrphanedSession: async (id) => { calls.orphaned.push(id); return true; },
   };
+  const strollSync = {
+    startStroll: async (uid, startedAt) => { calls.strollStart.push({ uid, startedAt }); return uid ? `stroll-${++strollSeq}` : null; },
+    snapshotStroll: async (id, agg) => { calls.strollSnapshot.push({ id, agg: structuredClone(agg) }); },
+    endStroll: async (id, agg, endedAt) => { calls.strollEnd.push({ id, agg: structuredClone(agg), endedAt }); },
+    rebuildStrollDaily: async (uid, dateKey) => { calls.strollRebuild.push([uid, dateKey]); },
+  };
   let appStateListener = null;
   const mod = loadTs('src/contexts/IMUContext.tsx', {
     mocks: {
@@ -39,6 +50,7 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage() } = {
       '../services/BLEService': { bleService },
       './AuthContext': { useAuth: () => ({ userId }) },
       '../services/posture/postureSyncService': postureSync,
+      '../services/posture/strollSyncService': strollSync,
       '../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },
       '../lib/sentry': { sentryBreadcrumb() {}, captureError() {} },
       // Android foreground service (v2 background service work)
@@ -66,7 +78,10 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage() } = {
   const rerender = () => { tree = provider.render(); };
 
   const [onData, onStatus, onUnexpected] = [0, 1, 2].map((i) => (...args) => ble.callbacks[i](...args));
-  const connected = (slot) => onStatus(slot, { connected: true, deviceId: `${slot}-id`, deviceName: slot });
+  const connected = (slot) => {
+    onStatus(slot, { connected: true, deviceId: `${slot}-id`, deviceName: slot });
+    if (autoDesk) ctx().startMode('desk');
+  };
   const dropped = (slot) => onStatus(slot, { connected: false, deviceId: null, deviceName: null });
   // Forward lean in degrees (default mounting: forward = negative top roll).
   const packets = (forward = 0) => {

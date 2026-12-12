@@ -13,6 +13,7 @@ export type TutorialStep =
   | "coaching-tip"
   | "calibrate-tip"
   | "connect-tip"
+  | "modes-tip"
   | "figure-tip"
   | "supdate-tip"
   | "end-session-tip"

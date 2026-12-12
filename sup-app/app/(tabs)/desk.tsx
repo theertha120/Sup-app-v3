@@ -6,6 +6,7 @@ import {
   Platform, Modal, Dimensions, Image,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { colours } from "../../theme/colours";
 import { useFonts } from "expo-font";
 import Svg, { Defs, RadialGradient, Stop, Ellipse } from "react-native-svg";
@@ -15,6 +16,8 @@ import { useSessionStats } from "../../src/contexts/SessionStatsContext";
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
 
 import DeskPostureFigure from "../../src/components/desk/DeskPostureFigure";
+import WalkPostureFigure from "../../src/components/desk/WalkPostureFigure";
+import ModeTabs, { TrackingMode } from "../../src/components/ui/ModeTabs";
 import { DeskPostureState } from "../../src/components/desk/mockDeskPostureData";
 import { useIMUContext } from "../../src/contexts/IMUContext";
 import { MOVEMENT_NUDGE } from "../../src/lib/imuParser";
@@ -99,20 +102,6 @@ const INSIGHT_MASCOT = {
   red:    require("../../assets/images/red_mascot.png"),
 };
 
-// ── s'train explainer ─────────────────────────────────────────────────────────
-// s'train is the branded UI name for CPL (cumulative postural load). This is
-// the one required definition — reused verbatim anywhere s'train is explained.
-
-const STRAIN_INFO: Record<string, InfoModalEntry> = {
-  strain: {
-    title: "what is s'train?",
-    body:
-      "s'train is s'up's proprietary posture-awareness indicator. it reflects the duration and " +
-      "degree of posture deviation detected relative to your personal calibrated range. it does " +
-      "not measure physical force, tissue strain, injury, pain, or a medical condition.",
-  },
-};
-
 // Shown on the s'update and end-of-session summary pop-ups, both of which
 // are s'kipper's AI-generated text — same disclaimer as the home screen's
 // "s'kipper says" bubble, sourced from aiProvider.ts so the copy lives once.
@@ -147,59 +136,32 @@ function SessionStatsRow({
   sessionDurationMs,
   timeInCurrentStateMs,
   currentState,
-  cpl,
+  durationLabel = "session time",
+  stateColor,
 }: {
   sessionDurationMs: number;
   timeInCurrentStateMs: number;
   currentState: DeskPostureState;
-  cpl: number;
+  durationLabel?: string;
+  /** Overrides the current state's colour (e.g. grey while standing still). */
+  stateColor?: string;
 }) {
-  const [showStrainInfo, setShowStrainInfo] = useState(false);
-
-  // s'train bar — max display at 1500 (above that is red zone regardless)
-  const cplPct    = Math.min(cpl / 1500, 1);
-  const cplColor  = cpl < 600 ? "#4CAF50" : cpl < 1000 ? "#FF9800" : "#F44336";
-  const cplLabel  = cpl < 600 ? "low s'train" : cpl < 1000 ? "building s'train" : "high s'train";
-
   return (
     <View style={ss.container}>
       {/* Session duration + state time */}
       <View style={ss.timeRow}>
         <View style={ss.timeBlock}>
           <Text style={ss.timeValue}>{formatDuration(sessionDurationMs)}</Text>
-          <Text style={ss.timeLabel}>session time</Text>
+          <Text style={ss.timeLabel}>{durationLabel}</Text>
         </View>
         <View style={ss.timeDivider} />
         <View style={ss.timeBlock}>
-          <Text style={[ss.timeValue, { color: STATE_COLORS[currentState] }]}>
+          <Text style={[ss.timeValue, { color: stateColor ?? STATE_COLORS[currentState] }]}>
             {formatDuration(timeInCurrentStateMs)}
           </Text>
           <Text style={ss.timeLabel}>in current state</Text>
         </View>
       </View>
-
-      {/* s'train bar */}
-      <View style={ss.cplSection}>
-        <View style={ss.cplHeader}>
-          <View style={ss.cplLabelRow}>
-            <Text style={ss.cplLabel}>cumulative s'train</Text>
-            <InfoButton onPress={() => setShowStrainInfo(true)} style={ss.strainInfoBtn} />
-          </View>
-          <Text style={[ss.cplValue, { color: cplColor }]}>{cplLabel}</Text>
-        </View>
-        <View style={ss.cplBarBg}>
-          <View style={[ss.cplBarFill, { width: `${Math.round(cplPct * 100)}%` as any, backgroundColor: cplColor }]} />
-        </View>
-        <Text style={ss.cplHint}>
-          s'train accumulates across posture bouts — short breaks barely reset it
-        </Text>
-      </View>
-
-      <InfoModal
-        metricKey={showStrainInfo ? "strain" : null}
-        onClose={() => setShowStrainInfo(false)}
-        metricInfo={STRAIN_INFO}
-      />
     </View>
   );
 }
@@ -207,11 +169,14 @@ function SessionStatsRow({
 // ── Session posture breakdown ─────────────────────────────────────────────────
 
 function SessionBreakdown({
-  sessionStats, sessionTotalMs, isTracking,
+  sessionStats, sessionTotalMs, isTracking, title = "session breakdown", children,
 }: {
   sessionStats: StateTimeMap;
   sessionTotalMs: number;
   isTracking: boolean;
+  title?: string;
+  /** Extra content under the state rows (s'troll's walking vs standing line). */
+  children?: React.ReactNode;
 }) {
   if (!isTracking || sessionTotalMs === 0) return null;
 
@@ -221,7 +186,7 @@ function SessionBreakdown({
   return (
     <View style={sb.container}>
       <View style={sb.header}>
-        <Text style={sb.title}>session breakdown</Text>
+        <Text style={sb.title}>{title}</Text>
         <Text style={[sb.goodPct, { color: goodPct >= 70 ? "#4CAF50" : goodPct >= 50 ? "#FF9800" : "#F44336" }]}>
           {goodPct}% aligned
         </Text>
@@ -260,7 +225,141 @@ function SessionBreakdown({
           );
         })}
       </View>
+      {children}
     </View>
+  );
+}
+
+// ── Raw s'pot readings (both tabs) ───────────────────────────────────────────
+
+function SensorReadings() {
+  const { bothConnected, topSensor, bottomSensor } = useIMUContext();
+  if (!bothConnected) return null;
+  return (
+    <View style={s.sensorDetailRow}>
+      {[
+        { label: "top s'pot",    data: topSensor.latest },
+        { label: "bottom s'pot", data: bottomSensor.latest },
+      ].map(({ label, data }) => (
+        <View key={label} style={s.sensorDetailCard}>
+          <Text style={s.sensorDetailTitle}>{label}</Text>
+          {data ? (
+            <>
+              <Text style={s.sensorDetailValue}>pitch {data.angle.pitch.toFixed(2)}°</Text>
+              <Text style={s.sensorDetailValue}>roll  {data.angle.roll.toFixed(2)}°</Text>
+              <Text style={s.sensorDetailValue}>yaw   {data.angle.yaw.toFixed(2)}°</Text>
+            </>
+          ) : (
+            <Text style={s.sensorDetailValue}>waiting…</Text>
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// ── s'troll stats: same cards as an s'it session, from IMUContext walkSession ──
+
+function StrollStats() {
+  const { walkSession, walkPosture, activeMode } = useIMUContext();
+  // Re-render every second so the timers tick between context updates.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  if (activeMode !== "walk" || !walkSession || !walkPosture) return null;
+
+  const walking = walkPosture.activity === "walking";
+  const state   = walkPosture.state ?? "upright";
+  return (
+    <>
+      <SessionStatsRow
+        sessionDurationMs={walkSession.trackedMs}
+        timeInCurrentStateMs={Math.max(0, now - walkSession.currentSince)}
+        currentState={state}
+        durationLabel="s'troll time"
+        stateColor={walking ? undefined : "#888"}
+      />
+      <SessionBreakdown
+        sessionStats={walkSession.stateMs}
+        sessionTotalMs={walkSession.walkingMs}
+        isTracking
+        title="walking breakdown"
+      >
+        <View style={sb.activityRow}>
+          <Text style={sb.activityText}>walking {formatDuration(walkSession.walkingMs)}</Text>
+          <Text style={sb.activityText}>standing still {formatDuration(walkSession.standingMs)}</Text>
+        </View>
+      </SessionBreakdown>
+    </>
+  );
+}
+
+// ── s'troll (walk mode) ────────────────────────────────────────────────────────
+// Shows live standing/walking + walking form from IMUContext (needs s'troll
+// calibration in s'pot setup). Runs while s'troll is the active mode.
+
+function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => void }) {
+  const { bothConnected, walkBaseline, walkPosture, activeMode } = useIMUContext();
+  const running   = activeMode === "walk";
+  const walking   = running && walkPosture?.activity === "walking";
+  const formState = walkPosture?.state ?? "upright";
+  const color     = walking ? STATE_COLORS[formState] : STATE_COLORS.upright;
+
+  const description =
+    !bothConnected ? "connect both s'pots to begin."
+    : !walkBaseline ? "calibrate s'troll in s'pot setup to start."
+    : activeMode === "desk" ? "s'it is running. tap 'switch to s'troll' to end it and start walking."
+    : !running ? "tap 'start s'troll' to start tracking your walking posture."
+    : !walkPosture ? "getting a read on your movement…"
+    : walking ? `walking with ${STATE_INFO[formState].label}.`
+    : "standing still. start walking to check your form.";
+
+  return (
+    <>
+    <View style={[s.figureCard, { borderColor: color + "33" }]}>
+      {running && walkPosture && (
+        <View style={[s.stateLabelStrip, { backgroundColor: walking ? STATE_BG_COLORS[formState] : "#F5F5F5" }]}>
+          <Ionicons
+            name={(walking ? STATE_INFO[formState].icon : "pause-circle") as any}
+            size={14}
+            color={walking ? color : "#888"}
+          />
+          <Text style={[s.stateLabelText, { color: walking ? color : "#888" }]}>
+            {walking ? `walking · ${STATE_INFO[formState].label}` : "standing still"}
+          </Text>
+        </View>
+      )}
+      <View style={s.figureWrapper}>
+        <WalkPostureFigure state={walking ? formState : "upright"} color={color} walking={walking} />
+      </View>
+      <View style={s.stateInfo}>
+        <Text style={s.stateDescription}>{description}</Text>
+      </View>
+    </View>
+
+    {bothConnected && walkBaseline && (
+      <View style={s.actionRow}>
+        {running ? (
+          <PressFeedback style={s.disconnectBtn} onPress={onEnd}>
+            <Text style={s.disconnectBtnText}>end s'troll</Text>
+          </PressFeedback>
+        ) : (
+          <PressFeedback style={s.updateBtn} onPress={onStart}>
+            <Text style={s.updateBtnText}>{activeMode === "desk" ? "switch to s'troll" : "start s'troll"}</Text>
+          </PressFeedback>
+        )}
+      </View>
+    )}
+    {bothConnected && !walkBaseline && (
+      <View style={s.actionRow}>
+        <PressFeedback style={s.updateBtn} onPress={() => router.push("/sensor-setup")}>
+          <Text style={s.updateBtnText}>calibrate s'troll</Text>
+        </PressFeedback>
+      </View>
+    )}
+    </>
   );
 }
 
@@ -344,10 +443,22 @@ export default function DeskScreen() {
     isNeutralCalibrated,
     sessionStartTimeMs,
     endSessionKeepConnected, startNewSession,
+    activeMode, startMode, endMode,
   } = useIMUContext();
   const sessionActive = sessionStartTimeMs !== null;
 
   // --- State declarations ---
+  const [mode, setMode] = useState<TrackingMode>("desk");
+  // The desk tutorial steps point at desk-only UI, so keep the desk tab showing during them.
+  const inDeskTutorial =
+    tutorialStep === "modes-tip" || tutorialStep === "figure-tip" || tutorialStep === "supdate-tip" || tutorialStep === "end-session-tip";
+  useEffect(() => {
+    if (inDeskTutorial) setMode("desk");
+  }, [inDeskTutorial]);
+  // Show the tab of whichever mode is running (e.g. a resumed s'it session).
+  useEffect(() => {
+    if (activeMode) setMode(activeMode);
+  }, [activeMode]);
   const [showCalibModal, setShowCalibModal] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
@@ -446,6 +557,14 @@ export default function DeskScreen() {
   const isTracking     = bothConnected && isNeutralCalibrated && sessionActive;
   const figureColor    = isTracking ? STATE_COLORS[currentState] : STATE_COLORS["upright"];
   const currentDesc    = (displayPosture?.description ?? posture?.description) ?? "connect your s'pots via s'pot setup.";
+  // Text under the s'it figure.
+  const figureDescription =
+    isTracking ? currentDesc
+    : activeMode === "walk" ? "s'troll is running. tap 'switch to s'it' to track your sitting instead."
+    : bothConnected && isNeutralCalibrated
+      ? (activeMode === "desk" ? "starting your s'ession…" : "tap 'start s'it' to start tracking your sitting posture.")
+    : bothConnected ? "tap 'calibrate posture' below and complete step 1."
+    : "connect both s'pots to begin.";
 
   // Ensure the visible numeric 'score' shown on the avatar follows the
   // `displayPosture` (so it updates together with the avatar).
@@ -622,6 +741,13 @@ export default function DeskScreen() {
     startNewSession();
   }, [clearSummary, startNewSession]);
 
+  // s'troll: a running s'it session is ended through the normal path first, so
+  // it's saved and its end-of-session summary shows on the s'it tab.
+  const handleStartStroll = useCallback(() => {
+    if (sessionActive) handleEndSession();
+    startMode("walk");
+  }, [sessionActive, handleEndSession, startMode]);
+
   // Also clear if a new session starts some other way (e.g. after reconnecting).
   useEffect(() => {
     if (sessionActive) clearSummary();
@@ -721,7 +847,33 @@ export default function DeskScreen() {
         <HeaderBar />
 
         <View style={s.container}>
-        {/* Connection pills */}
+        {tutorialStep === "modes-tip" && (
+          <View style={s.tutorialTip}>
+            <Image
+              source={require("../../assets/images/mascot_tutorial.png")}
+              style={s.tutorialTipMascot}
+              resizeMode="contain"
+            />
+            <View style={s.tutorialTipTextWrap}>
+              <Text style={s.tutorialTipText}>
+                track your posture two ways: s'it while you're sitting, and s'troll while you're walking. only one runs at a time. connecting your s'pots doesn't start either, so tap 'start s'it' or 'start s'troll' when you're ready.
+              </Text>
+              <TutorialActions>
+                <PressFeedback feedback="link" onPress={() => setTutorialStep("figure-tip")}>
+                  <Text style={s.tutorialTipNext}>next {'>>'}</Text>
+                </PressFeedback>
+              </TutorialActions>
+            </View>
+          </View>
+        )}
+
+        <ModeTabs
+          mode={mode}
+          onChange={setMode}
+          style={tutorialStep === "modes-tip" && s.tutorialHighlight}
+        />
+
+        {/* Connection pills — shared by both modes */}
         <View style={s.pillRow}>
           {(["top", "bottom"] as const).map((slot) => {
             const sensor    = slot === "top" ? topSensor : bottomSensor;
@@ -737,6 +889,16 @@ export default function DeskScreen() {
           })}
         </View>
 
+        {/* s'troll: live standing/walking + walking form (IMUContext walkPosture) */}
+        {mode === "walk" && (
+          <>
+            <WalkModeView onStart={handleStartStroll} onEnd={endMode} />
+            <StrollStats />
+            <SensorReadings />
+          </>
+        )}
+
+        {mode === "desk" && (<>
         {/* Calibration banner */}
         {bothConnected && !isNeutralCalibrated && (
           <PressFeedback style={s.calibrateBanner} onPress={() => setShowCalibModal(true)}>
@@ -758,7 +920,7 @@ export default function DeskScreen() {
             />
             <View style={s.tutorialTipTextWrap}>
               <Text style={s.tutorialTipText}>
-                see real-time feedback on your posture here: this figure updates live to show how you're sitting right now.
+                see real-time feedback on your posture here: once s'it is running, this figure updates live to show how you're sitting right now.
               </Text>
               <TutorialActions>
                 <PressFeedback feedback="link" onPress={() => setTutorialStep("supdate-tip")}>
@@ -792,12 +954,7 @@ export default function DeskScreen() {
             />
           </View>
           <View style={s.stateInfo}>
-            <Text style={s.stateDescription}>
-              {isTracking ? currentDesc
-                : bothConnected && isNeutralCalibrated ? "session ended. tap 'start new s'ession' to keep tracking."
-                : bothConnected ? "tap 'calibrate posture' below and complete step 1."
-                : "connect both s'pots to begin."}
-            </Text>
+            <Text style={s.stateDescription}>{figureDescription}</Text>
             {isTracking && posture && (
               <Text style={s.debugText}>
                 Δpitch {posture.pitchDiff.toFixed(2)}°  Δroll {posture.rollDiff.toFixed(2)}°{"  "}{timeInStateMin}min
@@ -850,7 +1007,11 @@ export default function DeskScreen() {
             )}
 
             <View style={s.actionRow}>
-              {sessionActive || !bothConnected ? (
+              {activeMode === "walk" ? (
+                <PressFeedback style={s.updateBtn} onPress={handleStartNewSession}>
+                  <Text style={s.updateBtnText}>switch to s'it</Text>
+                </PressFeedback>
+              ) : sessionActive || !bothConnected ? (
                 <>
                   <PressFeedback
                     style={[s.updateBtn, tutorialStep === "supdate-tip" && s.tutorialHighlight]}
@@ -866,7 +1027,7 @@ export default function DeskScreen() {
                 </>
               ) : (
                 <PressFeedback style={s.updateBtn} onPress={handleStartNewSession}>
-                  <Text style={s.updateBtnText}>start new s'ession</Text>
+                  <Text style={s.updateBtnText}>start s'it</Text>
                 </PressFeedback>
               )}
             </View>
@@ -879,7 +1040,6 @@ export default function DeskScreen() {
             sessionDurationMs={sessionDurationMs}
             timeInCurrentStateMs={timeInCurrentStateMs}
             currentState={currentState}
-            cpl={cpl}
           />
         )}
 
@@ -891,27 +1051,7 @@ export default function DeskScreen() {
         />
 
         {/* Raw sensor debug */}
-        {bothConnected && (
-          <View style={s.sensorDetailRow}>
-            {[
-              { label: "top s'pot",    data: topSensor.latest },
-              { label: "bottom s'pot", data: bottomSensor.latest },
-            ].map(({ label, data }) => (
-              <View key={label} style={s.sensorDetailCard}>
-                <Text style={s.sensorDetailTitle}>{label}</Text>
-                {data ? (
-                  <>
-                    <Text style={s.sensorDetailValue}>pitch {data.angle.pitch.toFixed(2)}°</Text>
-                    <Text style={s.sensorDetailValue}>roll  {data.angle.roll.toFixed(2)}°</Text>
-                    <Text style={s.sensorDetailValue}>yaw   {data.angle.yaw.toFixed(2)}°</Text>
-                  </>
-                ) : (
-                  <Text style={s.sensorDetailValue}>waiting…</Text>
-                )}
-              </View>
-            ))}
-          </View>
-        )}
+        <SensorReadings />
 
         {/* Recent history: session end summary + s'update history, each a collapsible card */}
         {(summaryReplay || updateHistory.length > 0) && (
@@ -1014,6 +1154,7 @@ export default function DeskScreen() {
             )}
           </View>
         )}
+        </>)}
 
         <View style={{ height: 120 }} />
         </View>
@@ -1030,22 +1171,14 @@ const ss = StyleSheet.create({
     alignSelf: "stretch", marginBottom: 16,
     ...Platform.select({ ios: { shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8 }, android: { elevation: 2 } }),
   },
-  timeRow:     { flexDirection: "row", alignItems: "center", marginBottom: 16 },
+  timeRow:     { flexDirection: "row", alignItems: "center" },
   timeBlock:   { flex: 1, alignItems: "center" },
   timeValue:   { fontSize: 22, color: colours.textPrimary, fontFamily: "Agrandir-Regular" },
   timeLabel:   { fontSize: 11, color: colours.textSecondary, marginTop: 2, fontFamily: "Agrandir-Regular" },
   timeDivider: { width: 1, height: 36, backgroundColor: "#E0E0E0" },
-  cplSection:  { gap: 6 },
-  cplHeader:   { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  cplLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  cplLabel:    { fontSize: 12, color: colours.textSecondary, fontFamily: "Agrandir-Regular" },
-  cplValue:    { fontSize: 12, fontFamily: "Agrandir-Regular" },
-  // Overrides InfoButton's default absolute top-right positioning — here it
-  // sits inline right next to the "cumulative s'train" label instead.
+  // Overrides InfoButton's default absolute top-right positioning so it sits
+  // inline next to a card title (the session end summary header).
   strainInfoBtn: { position: "relative", top: 0, right: 0 },
-  cplBarBg:    { height: 8, backgroundColor: "#F0F0F0", borderRadius: 4, overflow: "hidden" },
-  cplBarFill:  { height: 8, borderRadius: 4 },
-  cplHint:     { fontSize: 11, color: "#bbb", fontFamily: "Agrandir-Regular" },
 });
 
 // ── Session breakdown styles ──────────────────────────────────────────────────
@@ -1066,6 +1199,8 @@ const sb = StyleSheet.create({
   stateLabel:{ flex: 1, fontSize: 13, color: colours.textPrimary, fontFamily: "Agrandir-Regular" },
   statePct:  { fontSize: 13, minWidth: 36, textAlign: "right", fontFamily: "Agrandir-Regular" },
   stateTime: { fontSize: 12, color: colours.textSecondary, minWidth: 40, textAlign: "right", fontFamily: "Agrandir-Regular" },
+  activityRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: "#F0F0F0" },
+  activityText: { fontSize: 12, color: colours.textSecondary, fontFamily: "Agrandir-Regular" },
 });
 
 // ── End-of-session summary card styles ───────────────────────────────────────

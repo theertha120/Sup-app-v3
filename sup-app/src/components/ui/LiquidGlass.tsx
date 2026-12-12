@@ -27,7 +27,7 @@ const NAV_PROMPTS: Partial<Record<NonNullable<TutorialStep>, {
   firstStep: TutorialStep;
 }>> = {
   "go-home-tip":      { route: "home",        text: "let's start! tap home in the navbar.",                firstStep: "goals-tip" },
-  "go-desk-tip":      { route: "desk",        text: "now tap desk mode in the navbar.",                    firstStep: "figure-tip" },
+  "go-desk-tip":      { route: "desk",        text: "now tap desk mode in the navbar.",                    firstStep: "modes-tip" },
   "go-stats-tip":     { route: "stats",       text: "now tap stats in the navbar to see your progress.",   firstStep: "stats-tip" },
   "go-community-tip": { route: "leaderboard", text: "now tap the community tab in the navbar.",            firstStep: "community-tip" },
   "go-profile-tip":   { route: "profile",     text: "now tap profile in the navbar to see your profile.",  firstStep: "profile-tip" },
