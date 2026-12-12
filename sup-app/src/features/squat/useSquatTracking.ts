@@ -48,6 +48,7 @@ export function useSquatTracking(active: boolean) {
     }, []);
     useEffect(() => {
         tracker.current?.interrupt();
+        if (active) { capture.current = null; draft.current = null; setCapturing(false); setStep(0); }
         if (active && baseline) {
             tracker.current = createSquatTracker(baseline);
             setReading(null);

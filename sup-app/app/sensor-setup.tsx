@@ -1,3 +1,4 @@
+import SquatCalibration from "../src/features/squat/SquatCalibration";
 import PressFeedback from "@/src/components/ui/PressFeedback";
 import { captureError } from "@/src/lib/sentry";
 import TutorialActions from "@/src/components/onboarding/TutorialActions";
@@ -777,7 +778,7 @@ export default function SensorSetupScreen() {
           <Text style={styles.cardTitle}>posture calibration</Text>
           <ModeTabs mode={calibMode} onChange={setCalibMode} />
 
-          {calibMode === "walk" ? (
+          {calibMode === "squat" ? <SquatCalibration /> : calibMode === "walk" ? (
             <>
               <Text style={styles.cardDesc}>
                 6-step calibration: your standing range of motion, plus how you walk, so s'up can tell
