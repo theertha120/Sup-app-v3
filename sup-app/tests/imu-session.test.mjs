@@ -218,3 +218,101 @@ test('no session row is created when signed out, and ending writes nothing', asy
   assert.equal(s.calls.end.length, 0, 'ending writes nothing');
   assert.equal(s.calls.rebuild.length, 0);
 });
+
+// ── Mode selection: only one of s'it / s'troll runs, and the user picks it ──
+
+async function connectedNoMode() {
+  const s = setup({ autoDesk: false });
+  await flush();
+  s.connected('top'); s.connected('bottom');
+  return s;
+}
+
+test('connecting the s\'pots starts nothing until s\'it is picked', async () => {
+  const s = await connectedNoMode();
+  s.stream(3 * SEC);
+  await flush();
+  assert.equal(s.ctx().activeMode, null);
+  assert.equal(s.calls.start.length, 0, 'no s\'it session just from connecting');
+  assert.equal(s.ctx().sessionStartTimeMs, null);
+  assert.equal(s.ctx().posture, null);
+  assert.ok(!s.calls.tracking.some(([kind]) => kind === 'start'), 'no tracking service / live activity yet');
+
+  s.ctx().startMode('desk');
+  s.stream(1 * SEC);
+  await flush();
+  assert.equal(s.ctx().activeMode, 'desk');
+  assert.deepEqual(s.calls.start, ['user-1']);
+  assert.notEqual(s.ctx().sessionStartTimeMs, null);
+});
+
+test('s\'troll does not record a seated session', async () => {
+  const s = await connectedNoMode();
+  s.ctx().startMode('walk');
+  s.stream(3 * SEC);
+  await flush();
+  assert.equal(s.ctx().activeMode, 'walk');
+  assert.equal(s.calls.start.length, 0);
+  assert.equal(s.ctx().posture, null);
+});
+
+test('switching s\'it → s\'troll ends and saves the seated session first', async () => {
+  const s = await connectedNoMode();
+  s.ctx().startMode('desk');
+  s.stream(5 * SEC);
+  await flush();
+  assert.equal(s.calls.start.length, 1);
+  s.ctx().startMode('walk');
+  s.stream(2 * SEC);
+  await flush();
+  assert.equal(s.ctx().activeMode, 'walk');
+  assert.equal(s.calls.end.length, 1, 's\'it session saved');
+  assert.equal(s.calls.start.length, 1, 'no new s\'it session while strolling');
+
+  s.ctx().startMode('desk');
+  s.stream(1 * SEC);
+  await flush();
+  assert.equal(s.ctx().activeMode, 'desk');
+  assert.equal(s.calls.start.length, 2, 'switching back starts a fresh s\'it session');
+});
+
+test('ending either mode goes back to "pick a mode"', async () => {
+  const s = await connectedNoMode();
+  s.ctx().startMode('desk');
+  s.stream(3 * SEC);
+  await flush();
+  s.ctx().endMode();
+  s.rerender();
+  assert.equal(s.ctx().activeMode, null);
+  assert.equal(s.calls.end.length, 1);
+  s.stream(3 * SEC);
+  await flush();
+  assert.equal(s.calls.start.length, 1, 'packets after ending don\'t restart s\'it');
+
+  s.ctx().startMode('walk');
+  s.ctx().endMode();
+  s.rerender();
+  assert.equal(s.ctx().activeMode, null);
+});
+
+test('s\'troll totals start fresh each time s\'troll starts and clear when it ends', async () => {
+  const s = await connectedNoMode();
+  s.ctx().startMode('walk');
+  s.rerender();
+  const ws = s.ctx().walkSession;
+  assert.ok(ws, 'totals exist while s\'troll runs');
+  assert.equal(ws.trackedMs, 0);
+  assert.deepEqual(ws.stateMs, {});
+  s.ctx().endMode();
+  s.rerender();
+  assert.equal(s.ctx().walkSession, null);
+});
+
+test('live s\'pot readings stay fresh with no mode running (calibration readouts need them)', async () => {
+  const s = await connectedNoMode();
+  s.onData('top', imuPacket({ roll: -20 }));
+  s.onData('bottom', imuPacket({ roll: 0 }));
+  s.rerender();
+  assert.ok(s.ctx().topSensor.latest, 'top reading published');
+  assert.ok(Math.abs(s.ctx().topSensor.latest.angle.roll + 20) < 0.5);
+});

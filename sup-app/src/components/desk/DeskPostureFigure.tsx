@@ -156,7 +156,7 @@ const TRANSITION: Joints = {
   fax: 110, fay: 150,
 };
 
-const POSES: Record<DeskPostureState, Joints> = {
+export const POSES: Record<DeskPostureState, Joints> = {
     upright:      UPRIGHT,
     transition:   TRANSITION,   // was UPRIGHT — now distinct
     forward_lean: FORWARD_LEAN,

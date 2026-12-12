@@ -48,6 +48,7 @@ import { Device } from "react-native-ble-plx";
 import { bleService, SensorSlot, SensorState } from "../services/BLEService";
 import { useAuth } from "./AuthContext";
 import * as postureSync from "../services/posture/postureSyncService";
+import * as strollSync from "../services/posture/strollSyncService";
 import { syncDayXp } from "../services/xp/xpService";
 import { captureError, sentryBreadcrumb } from "../lib/sentry";
 import { startTrackingService, stopTrackingService } from "../../modules/sup-foreground-service";
@@ -73,6 +74,13 @@ import {
   SHS_GRACE_PERIODS_MS,
   DEFAULT_SAGITTAL_SIGN,
   DEFAULT_LATERAL_SIGN,
+  WalkBaseline,
+  accelMagnitude,
+  stdDev,
+  WalkActivity,
+  walkMotionThreshold,
+  walkClassifierBaseline,
+  classifySpinePosture,
 } from "../lib/imuParser";
 import { DeskPostureState } from "../components/desk/mockDeskPostureData";
 import { toLocalDateKey } from "../lib/dateKey";
@@ -81,9 +89,15 @@ import { toLocalDateKey } from "../lib/dateKey";
 
 const BASELINE_STORAGE_KEY       = "sup_clinical_baseline_v2";
 const NEUTRAL_OFFSET_STORAGE_KEY = "sup_neutral_offset_v1";
+const WALK_BASELINE_STORAGE_KEY = "sup_walk_baseline_v2"; // v2 = 6-step (adds standing lean ranges)
 // The session currently being recorded. Removed when it's ended normally, so
 // one still here on launch belongs to an app process that died mid-session.
 const ACTIVE_SESSION_STORAGE_KEY = "sup_active_session_v1";
+// The running s'troll, saved on the phone so a relaunched app (iOS killed it,
+// a crash) carries on the same stroll_sessions row — same rule as s'it's
+// ActiveSessionRecord: only while its "session ended" notification is still
+// pending (watchdogFiresAt). Removed when the s'troll ends normally.
+const ACTIVE_STROLL_STORAGE_KEY = "sup_active_stroll_v1";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -133,6 +147,28 @@ const STRAIN_MOVED_HOLD_MS = 5_000;
 // genuinely reversed s'pot — so we keep the previous/default sign and flag
 // the step as low-confidence instead (CalibrationModal prompts to redo it).
 const MIN_RELIABLE_ORIENTATION_DEG = 5;
+
+// Walk calibration steps: 1 stand still, 2–5 standing leans (fwd/back/right/left),
+// 6 walk. Each captures for 3s except walking, which needs several strides.
+export type WalkCalibrationStep = 1 | 2 | 3 | 4 | 5 | 6;
+const WALK_STEP_SECONDS: Record<WalkCalibrationStep, number> = { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 10 };
+// Step 6 is flagged low-confidence unless walking moved the bottom s'pot at
+// least this much (g of |accel| std dev) AND clearly more than standing did.
+const MIN_WALKING_MOTION_G   = 0.04;
+const MIN_WALK_TO_STILL_RATIO = 2;
+
+// Live s'troll (walk) recognition — runs while s'troll is the active mode and
+// walk calibration exists. Fed each new packet pair, judges activity and form
+// over the last WALK_WINDOW_MS (≈2s of strides) every WALK_PUBLISH_MS, and
+// pushes to React state only while the app is on screen.
+const WALK_WINDOW_MS  = 2_000;
+const WALK_PUBLISH_MS = 500;
+const WALK_MIN_SAMPLES = 8;
+// Hysteresis around the calibrated threshold so a pause mid-stride doesn't flicker.
+const WALK_EXIT_RATIO = 0.8;
+// s'troll totals: a gap between checks longer than this (data paused) isn't counted in full.
+const WALK_MAX_TICK_MS = 2_000;
+const WALK_STATS_PUBLISH_MS = 1_000;
 
 // ── Cumulative Postural Load (CPL) ────────────────────────────────────────────
 //
@@ -199,6 +235,28 @@ function isResumable(rec: Partial<ActiveSessionRecord> | null): rec is ActiveSes
     Date.now() < rec.watchdogFiresAt;
 }
 
+/** The running s'troll as saved on the phone (see ACTIVE_STROLL_STORAGE_KEY). */
+interface ActiveStrollRecord {
+  strollId: string | null;
+  userId: string | null;
+  startedAt: number;
+  savedAt: number;
+  watchdogFiresAt: number;
+  trackedMs: number;
+  walkingMs: number;
+  standingMs: number;
+  stateMs: Partial<Record<DeskPostureState, number>>;
+  scoreSumMs: number;
+}
+
+function isResumableStroll(rec: Partial<ActiveStrollRecord> | null): rec is ActiveStrollRecord {
+  return !!rec &&
+    typeof rec.startedAt === "number" &&
+    typeof rec.watchdogFiresAt === "number" &&
+    typeof rec.trackedMs === "number" &&
+    Date.now() < rec.watchdogFiresAt;
+}
+
 export interface IMUSensorData {
   latest: ParsedIMU | null;
   state: SensorState;
@@ -227,6 +285,52 @@ export interface CalibrationState {
    * to prompt "lean further and redo this step."
    */
   lowConfidenceStep: number | null;
+}
+
+/** Walk-mode calibration progress (steps: see WalkCalibrationStep). */
+export interface WalkCalibrationState {
+  currentStep: WalkCalibrationStep | null;
+  countdown: number | null;
+  /** One entry per step, index = step - 1. */
+  stepComplete: boolean[];
+  isComplete: boolean;
+  /**
+   * Set right after a capture that can't be trusted: step 2/4 when the lean
+   * was too small to tell which way the s'pots are mounted, step 6 when it
+   * didn't look like walking. WalkCalibrationModal prompts a redo.
+   */
+  lowConfidenceStep: WalkCalibrationStep | null;
+  /** Step 1's standing zero, once captured — the modal's live lean readout measures from it. */
+  standingNeutral: NeutralOffset | null;
+}
+
+/**
+ * Which tracking mode is running: "desk" = s'it (seated session, saved to
+ * stats), "walk" = s'troll (live walk recognition). Only one at a time, and
+ * nothing starts on connect — the user picks one (startMode).
+ */
+export type TrackingMode = "desk" | "walk";
+
+/** Live s'troll (walk mode) recognition result. */
+export interface WalkPostureResult {
+  activity: WalkActivity;
+  /** Form over the last ~2s of strides — null while standing still. */
+  state: DeskPostureState | null;
+}
+
+/** Running totals for the current s'troll, reset each time s'troll starts. */
+export interface WalkSessionStats {
+  startedAt: number;
+  /** Tracked time (excludes time with a s'pot disconnected). */
+  trackedMs: number;
+  walkingMs: number;
+  standingMs: number;
+  /** Walking time per form state. */
+  stateMs: Partial<Record<DeskPostureState, number>>;
+  /** Σ instant score × ms while walking — for the saved avg_instant_score. */
+  scoreSumMs: number;
+  /** When the current activity/form state began (for "time in current state"). */
+  currentSince: number;
 }
 
 export interface InterventionAlert {
@@ -265,14 +369,32 @@ export interface IMUContextValue {
   disconnectAll: () => Promise<void>;
   /** Ends the current session but leaves the s'pots connected. */
   endSessionKeepConnected: () => void;
-  /** Lets the next packet from connected s'pots start a fresh session. */
+  /** Same as startMode("desk"): the next joint packet starts a fresh s'it session. */
   startNewSession: () => void;
+
+  /** The running mode, or null when the user hasn't picked one yet. */
+  activeMode: TrackingMode | null;
+  /** Starts s'it or s'troll, ending whichever other mode is running. */
+  startMode: (mode: TrackingMode) => void;
+  /** Stops the running mode (an s'it session is ended and saved). */
+  endMode: () => void;
+  /** Seated zero from desk calibration step 1 (null until captured) — for live angle readouts. */
+  deskNeutral: NeutralOffset | null;
 
   calibration: CalibrationState;
   clinicalBaseline: ClinicalBaseline | null;
   isNeutralCalibrated: boolean;
   startCalibrationStep: (step: 1 | 2 | 3 | 4 | 5) => void;
   resetCalibration: () => void;
+
+  walkCalibration: WalkCalibrationState;
+  walkBaseline: WalkBaseline | null;
+  startWalkCalibrationStep: (step: WalkCalibrationStep) => void;
+  resetWalkCalibration: () => void;
+  /** Live standing/walking + walking form; null without walk calibration or both s'pots. */
+  walkPosture: WalkPostureResult | null;
+  /** Totals for the s'troll in progress (null when s'troll isn't running). */
+  walkSession: WalkSessionStats | null;
 
   shs: number;
   /**
@@ -303,7 +425,14 @@ export interface IMUContextValue {
   registerLiveStatus: (fn: LiveStatusListener | null) => void;
 }
 
-export type LiveStatusListener = (update: { state: DeskPostureState; sessionStartTimeMs: number | null }) => void;
+export type LiveStatusListener = (update: {
+  /** Which mode the update is for (s'troll shows walking / standing still instead of XP). */
+  mode: TrackingMode;
+  state: DeskPostureState | null;
+  /** s'troll only. */
+  activity?: WalkActivity;
+  sessionStartTimeMs: number | null;
+}) => void;
 
 // ── Defaults ──────────────────────────────────────────────────────────────────
 
@@ -325,6 +454,28 @@ const defaultCalibration: CalibrationState = {
   lowConfidenceStep: null,
 };
 
+const defaultWalkCalibration: WalkCalibrationState = {
+  currentStep: null, countdown: null,
+  stepComplete: [false, false, false, false, false, false],
+  isComplete: false,
+  lowConfidenceStep: null,
+  standingNeutral: null,
+};
+
+interface WalkCapture {
+  standing: { neutral: NeutralOffset; motionG: number } | null;
+  walking:  { neutral: NeutralOffset; motionG: number } | null;
+  maxForward: number | null; maxBackward: number | null;
+  maxRight:   number | null; maxLeft:     number | null;
+  sagittalSign: 1 | -1 | null; lateralSign: 1 | -1 | null;
+}
+
+const emptyWalkCapture = (): WalkCapture => ({
+  standing: null, walking: null,
+  maxForward: null, maxBackward: null, maxRight: null, maxLeft: null,
+  sagittalSign: null, lateralSign: null,
+});
+
 interface EMAState {
   topRoll: number; topPitch: number;
   bottomRoll: number; bottomPitch: number;
@@ -345,6 +496,178 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const [calibration, setCalibration] = useState<CalibrationState>(defaultCalibration);
   const [clinicalBaseline, setClinicalBaseline] = useState<ClinicalBaseline | null>(null);
   const [isNeutralCalibrated, setIsNeutralCalibrated] = useState(false);
+  const [walkCalibration, setWalkCalibration] = useState<WalkCalibrationState>(defaultWalkCalibration);
+  const [walkBaseline, setWalkBaseline] = useState<WalkBaseline | null>(null);
+  const [walkPosture, setWalkPosture] = useState<WalkPostureResult | null>(null);
+  const [walkSession, setWalkSession] = useState<WalkSessionStats | null>(null);
+  // Lives outside the recognition effect so a s'pot dropping and reconnecting
+  // mid-s'troll keeps the totals (the gap just isn't counted).
+  const walkSessionRef = useRef<WalkSessionStats | null>(null);
+  // ── s'troll persistence — mirrors the s'it session lifecycle ─────────────
+  //   start  → stroll_sessions row (ensureStrollRow, retried on each snapshot)
+  //   every 20s + on backgrounding → snapshotStroll
+  //   every packet → watchdog notification pushed out + phone record saved
+  //                  (strollPacket), so a killed app can resume the same row
+  //   end    → endStroll, then stroll_daily rebuilt 5s later (finalizeStroll)
+  //   data stalls → ended and saved (stall check below)
+  // stroll_sessions row for the running s'troll (see strollSyncService.ts).
+  const strollIdRef         = useRef<string | null>(null);
+  const strollRowPendingRef = useRef(false);
+  // A s'troll that ended before its row was created — saved once the row exists.
+  const endedStrollRef      = useRef<{ startedAt: number; agg: strollSync.StrollAggregates } | null>(null);
+  // Set by the recognition effect; the packet handler feeds it every packet pair.
+  const walkPacketRef       = useRef<((top: ParsedIMU, bottom: ParsedIMU) => void) | null>(null);
+  const lastStrollPacketAtRef     = useRef<number | null>(null);
+  const strollWatchdogArmAtRef    = useRef(0);
+  const strollWatchdogFiresAtRef  = useRef(0);
+  const strollPersistAtRef        = useRef(0);
+  // True from an unexpected s'pot drop mid-s'troll until it reconnects (the prompt covers it).
+  const strollDisconnectedRef     = useRef(false);
+
+  const strollAggregates = (ws: WalkSessionStats): strollSync.StrollAggregates => ({
+    totalDurationMs: ws.trackedMs,
+    walkingMs:       ws.walkingMs,
+    standingMs:      ws.standingMs,
+    stateTotals:     ws.stateMs,
+    avgInstantScore: ws.walkingMs > 0 ? ws.scoreSumMs / ws.walkingMs : null,
+  });
+
+  // Rebuild stroll_daily (by the day the s'troll STARTED) once endStroll has
+  // had time to write — same 5s delay as s'it.
+  const scheduleStrollDailyRebuild = (uid: string, startedAt: number) => {
+    setTimeout(() => {
+      void strollSync.rebuildStrollDaily(uid, toLocalDateKey(new Date(startedAt)));
+    }, 5000);
+  };
+
+  const persistActiveStroll = () => {
+    const ws = walkSessionRef.current;
+    if (!ws) return;
+    strollPersistAtRef.current = Date.now();
+    const rec: ActiveStrollRecord = {
+      strollId:        strollIdRef.current,
+      userId:          userIdRef.current,
+      startedAt:       ws.startedAt,
+      savedAt:         Date.now(),
+      watchdogFiresAt: strollWatchdogFiresAtRef.current,
+      trackedMs:       ws.trackedMs,
+      walkingMs:       ws.walkingMs,
+      standingMs:      ws.standingMs,
+      stateMs:         ws.stateMs,
+      scoreSumMs:      ws.scoreSumMs,
+    };
+    AsyncStorage.setItem(ACTIVE_STROLL_STORAGE_KEY, JSON.stringify(rec)).catch(() => {});
+  };
+
+  const clearActiveStroll = () => {
+    AsyncStorage.removeItem(ACTIVE_STROLL_STORAGE_KEY).catch(() => {});
+  };
+
+  // Creates the stroll_sessions row if the running s'troll doesn't have one
+  // yet. Retried from the snapshot tick (no login yet / offline at start).
+  const ensureStrollRow = () => {
+    const ws = walkSessionRef.current;
+    const uid = userIdRef.current;
+    if (!ws || !uid || strollIdRef.current || strollRowPendingRef.current) return;
+    const startedAt = ws.startedAt;
+    strollRowPendingRef.current = true;
+    strollSync.startStroll(uid, startedAt).then((id) => {
+      strollRowPendingRef.current = false;
+      if (!id) return;
+      if (walkSessionRef.current?.startedAt === startedAt) {
+        strollIdRef.current = id;
+        sentryBreadcrumb("stroll session started", { strollId: id });
+        persistActiveStroll();
+        return;
+      }
+      // The s'troll ended while the row was being created — save it now.
+      const ended = endedStrollRef.current;
+      if (ended?.startedAt === startedAt) {
+        endedStrollRef.current = null;
+        void strollSync.endStroll(id, ended.agg);
+        scheduleStrollDailyRebuild(uid, startedAt);
+      }
+    });
+  };
+
+  // Every 20s and on backgrounding, like s'it's snapshotCurrentSession.
+  const snapshotStroll = () => {
+    const ws = walkSessionRef.current;
+    if (!ws) return;
+    const id = strollIdRef.current;
+    if (!id) { ensureStrollRow(); return; }
+    void strollSync.snapshotStroll(id, strollAggregates(ws));
+    persistActiveStroll();
+  };
+
+  // Per packet pair while s'troll runs (also in the background).
+  const strollPacket = (top: ParsedIMU, bottom: ParsedIMU) => {
+    if (!walkSessionRef.current) return;
+    const now = Date.now();
+    lastStrollPacketAtRef.current = now;
+    strollDisconnectedRef.current = false; // both s'pots streaming again
+    // Data is flowing — keep the "session stopped" notification pushed out.
+    if (now - strollWatchdogArmAtRef.current >= WATCHDOG_REARM_MS) {
+      strollWatchdogArmAtRef.current   = now;
+      strollWatchdogFiresAtRef.current = now + WATCHDOG_S * 1000;
+      armSessionWatchdog(WATCHDOG_S, SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
+      persistActiveStroll();
+    } else if (now - strollPersistAtRef.current >= SESSION_PERSIST_MS) {
+      persistActiveStroll();
+    }
+    walkPacketRef.current?.(top, bottom);
+  };
+
+  const finalizeStroll = () => {
+    const ws = walkSessionRef.current;
+    if (!ws) return;
+    const agg = strollAggregates(ws);
+    const id = strollIdRef.current;
+    const uid = userIdRef.current;
+    if (id) {
+      sentryBreadcrumb("stroll session ended", { strollId: id });
+      void strollSync.endStroll(id, agg);
+      if (uid) scheduleStrollDailyRebuild(uid, ws.startedAt);
+    } else if (strollRowPendingRef.current) {
+      endedStrollRef.current = { startedAt: ws.startedAt, agg };
+    }
+    strollIdRef.current = null;
+    disarmSessionWatchdog();
+    clearActiveStroll();
+    lastStrollPacketAtRef.current  = null;
+    strollDisconnectedRef.current  = false;
+    strollWatchdogArmAtRef.current = 0;
+  };
+  const [activeMode, setActiveModeState] = useState<TrackingMode | null>(null);
+  // Mirror for the packet handler, whose closure is captured once at mount.
+  const activeModeRef = useRef<TrackingMode | null>(null);
+  // `resume`: carry on a s'troll a previous app process was recording.
+  const applyMode = useCallback((mode: TrackingMode | null, resume?: ActiveStrollRecord) => {
+    if (mode === "walk" && activeModeRef.current !== "walk") {
+      const now = Date.now();
+      walkSessionRef.current = resume
+        ? {
+            startedAt: resume.startedAt, trackedMs: resume.trackedMs, walkingMs: resume.walkingMs,
+            standingMs: resume.standingMs, stateMs: { ...resume.stateMs }, scoreSumMs: resume.scoreSumMs,
+            currentSince: now,
+          }
+        : { startedAt: now, trackedMs: 0, walkingMs: 0, standingMs: 0, stateMs: {}, scoreSumMs: 0, currentSince: now };
+      setWalkSession(walkSessionRef.current);
+      strollIdRef.current = resume?.strollId ?? null;
+      strollWatchdogFiresAtRef.current = resume?.watchdogFiresAt ?? 0;
+      if (strollIdRef.current) persistActiveStroll(); else ensureStrollRow();
+    } else if (mode !== "walk") {
+      finalizeStroll();
+      walkSessionRef.current = null;
+      setWalkSession(null);
+    }
+    activeModeRef.current = mode;
+    setActiveModeState(mode);
+  }, []);
+  const [deskNeutral, setDeskNeutral] = useState<NeutralOffset | null>(null);
+  // Per-step captures, held until all 6 are done and saved as one WalkBaseline.
+  const walkCaptureRef = useRef<WalkCapture>(emptyWalkCapture());
+  const walkCalibTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const [shs,                  setShs]                  = useState(100);
   const [cpl,                  setCpl]                  = useState(0);
@@ -603,6 +926,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           const saved: ClinicalBaseline = JSON.parse(raw);
           baselineRef.current      = saved;
           neutralOffsetRef.current = saved.neutral;
+          setDeskNeutral(saved.neutral);
           resetPostureStability();
           setClinicalBaseline(saved);
           setIsNeutralCalibrated(true);
@@ -619,6 +943,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         if (raw && !neutralOffsetRef.current) {
           const saved: NeutralOffset = JSON.parse(raw);
           neutralOffsetRef.current = saved;
+          setDeskNeutral(saved);
           resetPostureStability();
           setIsNeutralCalibrated(true);
           setCalibration((prev) => {
@@ -628,6 +953,29 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (e) {
         console.warn("[IMUContext] Failed to load neutral offset:", e);
+      }
+
+      try {
+        const raw = await AsyncStorage.getItem(WALK_BASELINE_STORAGE_KEY);
+        if (raw) {
+          const saved: WalkBaseline = JSON.parse(raw);
+          walkCaptureRef.current = {
+            standing: { neutral: saved.standingNeutral, motionG: saved.stillMotionG },
+            walking:  { neutral: saved.walkingNeutral,  motionG: saved.walkingMotionG },
+            maxForward: saved.maxForwardDeg, maxBackward: saved.maxBackwardDeg,
+            maxRight:   saved.maxRightDeg,   maxLeft:     saved.maxLeftDeg,
+            sagittalSign: saved.sagittalSign, lateralSign: saved.lateralSign,
+          };
+          setWalkBaseline(saved);
+          setWalkCalibration({
+            ...defaultWalkCalibration,
+            stepComplete: defaultWalkCalibration.stepComplete.map(() => true),
+            isComplete: true,
+            standingNeutral: saved.standingNeutral,
+          });
+        }
+      } catch (e) {
+        console.warn("[IMUContext] Failed to load walk baseline:", e);
       }
 
       // A session still saved here belongs to an app process that died
@@ -640,10 +988,14 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
             // Resumed by the first packet if the s'pots are back in time;
             // past that point the user has been told it ended, so close it.
             resumableRef.current = rec;
+            // It was an s'it session, so s'it is the mode to carry on with.
+            applyMode("desk");
             setTimeout(() => {
               if (resumableRef.current !== rec) return;
               resumableRef.current = null;
               closeOrphanedRecord(rec);
+              // Never resumed — don't let it auto-start a fresh session; the user picks again.
+              if (sessionStartTimeRef.current === null && activeModeRef.current === "desk") applyMode(null);
             }, Math.max(0, rec.watchdogFiresAt - Date.now()));
           } else {
             closeOrphanedRecord(rec);
@@ -653,9 +1005,42 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         captureError(e, "posture-orphan-recover");
       }
 
+      // Same for a s'troll left running by a previous app process: carry it on
+      // if we're back before its "session ended" notification, else close it
+      // with what was saved (ending at the last save, not now).
+      try {
+        const raw = await AsyncStorage.getItem(ACTIVE_STROLL_STORAGE_KEY);
+        const rec: Partial<ActiveStrollRecord> | null = raw ? JSON.parse(raw) : null;
+        if (rec && isResumableStroll(rec) && activeModeRef.current === null) {
+          applyMode("walk", rec);
+          sentryBreadcrumb("stroll resumed after relaunch", { strollId: rec.strollId });
+          setTimeout(() => {
+            // No s'pot data since relaunch — the user's been told it ended, so end it.
+            if (activeModeRef.current === "walk" && walkSessionRef.current?.startedAt === rec.startedAt
+                && lastStrollPacketAtRef.current === null) {
+              applyMode(null);
+            }
+          }, Math.max(0, rec.watchdogFiresAt - Date.now()));
+        } else if (rec) {
+          AsyncStorage.removeItem(ACTIVE_STROLL_STORAGE_KEY).catch(() => {});
+          if (rec.strollId && typeof rec.startedAt === "number") {
+            await strollSync.endStroll(rec.strollId, {
+              totalDurationMs: rec.trackedMs ?? 0,
+              walkingMs:       rec.walkingMs ?? 0,
+              standingMs:      rec.standingMs ?? 0,
+              stateTotals:     rec.stateMs ?? {},
+              avgInstantScore: rec.walkingMs ? (rec.scoreSumMs ?? 0) / rec.walkingMs : null,
+            }, rec.savedAt ?? rec.startedAt);
+            if (rec.userId) void strollSync.rebuildStrollDaily(rec.userId, toLocalDateKey(new Date(rec.startedAt)));
+          }
+        }
+      } catch (e) {
+        captureError(e, "stroll-orphan-recover");
+      }
+
       bootReadyRef.current = true;
     })();
-  }, [resetPostureStability, closeOrphanedRecord]);
+  }, [resetPostureStability, closeOrphanedRecord, applyMode]);
 
   // ── SHS + CPL accumulation — ticks every second ───────────────────────────
   //
@@ -869,10 +1254,15 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     setSessionEnded(true);
     setSessionStartTimeMs(null);
     setSessionDurationMs(0);
-  }, [finalizeSession, resetPostureStability]);
+    // Back to "pick a mode" — also stops s'troll on a manual disconnect.
+    applyMode(null);
+  }, [finalizeSession, resetPostureStability, applyMode]);
 
   useEffect(() => {
-    const interval = setInterval(snapshotCurrentSession, SNAPSHOT_TICK_MS);
+    const interval = setInterval(() => {
+      snapshotCurrentSession();
+      snapshotStroll();
+    }, SNAPSHOT_TICK_MS);
     return () => clearInterval(interval);
   }, [snapshotCurrentSession]);
 
@@ -881,6 +1271,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       if (nextState === "background") {
         sentryBreadcrumb("app backgrounded — flushing session snapshot", { sessionId: sessionIdRef.current });
         snapshotCurrentSession();
+        snapshotStroll();
       }
     });
     return () => sub.remove();
@@ -918,10 +1309,25 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         const bottom = slot === "bottom" ? parsed : bottomLatestRef.current;
         if (!top || !bottom) return;
 
-        // A session was just deliberately ended — ignore any packets still
-        // draining out of the BLE stack during teardown so they can't spawn a
-        // phantom session. Cleared when the s'pots make a fresh connection.
-        if (sessionEndedRef.current) return;
+        // No s'it session should run when:
+        //   - a session was just deliberately ended (packets still draining out
+        //     of the BLE stack during teardown must not spawn a phantom
+        //     session; cleared when the s'pots make a fresh connection), or
+        //   - the user hasn't picked s'it — connecting alone starts nothing,
+        //     and s'troll doesn't record a seated session.
+        // Screens still show live s'pot readings then (calibration angles, raw
+        // readings, s'troll), so keep topSensor/bottomSensor.latest fresh.
+        if (sessionEndedRef.current || activeModeRef.current !== "desk") {
+          // s'troll runs off these same packets (refs only, background included).
+          if (activeModeRef.current === "walk" && bootReadyRef.current) strollPacket(top, bottom);
+          const now = Date.now();
+          if (appActiveRef.current && now - lastUIUpdateRef.current >= UI_THROTTLE_MS) {
+            lastUIUpdateRef.current = now;
+            setTopData((prev) => (prev.latest === topLatestRef.current ? prev : { ...prev, latest: topLatestRef.current }));
+            setBottomData((prev) => (prev.latest === bottomLatestRef.current ? prev : { ...prev, latest: bottomLatestRef.current }));
+          }
+          return;
+        }
 
         // Calibration / a resumable session are still loading (the first
         // fraction of a second after launch) — see bootReadyRef.
@@ -1079,7 +1485,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         if (Date.now() - lastSnapshotAtRef.current >= SNAPSHOT_TICK_MS) snapshotCurrentSession();
         // Live session notification (Android): fed per packet so it updates
         // instantly and keeps updating while backgrounded.
-        liveStatusRef.current?.({ state: result.state as DeskPostureState, sessionStartTimeMs: sessionStartTimeRef.current });
+        liveStatusRef.current?.({ mode: "desk", state: result.state as DeskPostureState, sessionStartTimeMs: sessionStartTimeRef.current });
 
         // Everything below only feeds the screen. While backgrounded nobody can
         // see it, and re-rendering the app's whole context tree ~20×/s on the
@@ -1162,6 +1568,35 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       // running while this prompt is up, so "reconnect s'pot" resumes the
       // same session with no gap.
       (slot, device) => {
+        // s'troll: same prompt — save now, then reconnect or end the s'troll.
+        if (sessionStartTimeRef.current === null && activeModeRef.current === "walk") {
+          snapshotStroll();
+          disarmSessionWatchdog();
+          strollWatchdogArmAtRef.current = 0;
+          strollDisconnectedRef.current  = true;
+          const label = slot === "top" ? "top" : "bottom";
+          const title = `${label} s'pot disconnected`;
+          const message = "reconnect the s'pot to carry on, or end your s'troll now; it'll be saved either way.";
+          sendBackgroundAlert(`${NOTIF_DISCONNECT}-${slot}`, title, message);
+          setBrandAlert({
+            title,
+            message,
+            dismissable: false,
+            buttons: [
+              {
+                text: "end s'troll",
+                style: "destructive",
+                onPress: () => { bleService.cancelReconnect(slot); applyMode(null); },
+              },
+              {
+                text: "reconnect s'pot",
+                onPress: () => bleService.confirmReconnect(device, slot),
+              },
+            ],
+          });
+          return;
+        }
+
         // No session running (e.g. the other s'pot was switched off after the
         // session already ended) — a drop is just a drop, don't prompt.
         if (sessionStartTimeRef.current === null) return;
@@ -1237,6 +1672,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         const offset: NeutralOffset = { topPitch, topRoll, bottomPitch, bottomRoll };
         captureRef.current.neutral   = offset;
         neutralOffsetRef.current     = offset;
+        setDeskNeutral(offset);
         resetPostureStability();
         setIsNeutralCalibrated(true);
         emaRef.current.initialised   = false;
@@ -1324,6 +1760,143 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearInterval(samplingInterval); };
   }, [resetPostureStability]);
 
+  // ── Walk-mode calibration (6 steps) ───────────────────────────────────────
+  // Step 1:    stand tall & still → standing neutral angles + still motion level.
+  // Steps 2–5: standing leans fwd/back/right/left → lean ranges measured from
+  //            the standing neutral, same maths as desk steps 2–5 (incl.
+  //            mounting-orientation detection on steps 2 and 4).
+  // Step 6:    walk naturally     → walking neutral angles (averaged over strides)
+  //                                 + walking motion level.
+  // Motion level = std dev of the bottom s'pot's |accel| — near 0 standing,
+  // clearly higher with each step's impact. Halfway between the two levels is
+  // the standing_still / walking line (walkMotionThreshold in imuParser.ts).
+
+  const clearWalkCalibTimers = () => {
+    walkCalibTimersRef.current.forEach((t) => { clearTimeout(t); clearInterval(t); });
+    walkCalibTimersRef.current = [];
+  };
+
+  const startWalkCalibrationStep = useCallback((step: WalkCalibrationStep) => {
+    clearWalkCalibTimers();
+    const seconds = WALK_STEP_SECONDS[step];
+    setWalkCalibration((prev) => ({ ...prev, currentStep: step, countdown: seconds, lowConfidenceStep: null }));
+    for (let i = 1; i < seconds; i++) {
+      walkCalibTimersRef.current.push(setTimeout(
+        () => setWalkCalibration((prev) => ({ ...prev, countdown: seconds - i })), i * 1000,
+      ));
+    }
+
+    // Packets arrive at ~10Hz; sample each new pair once.
+    const samples: Array<{ top: ParsedIMU; bottom: ParsedIMU }> = [];
+    let lastTop: ParsedIMU | null = null; let lastBottom: ParsedIMU | null = null;
+    walkCalibTimersRef.current.push(setInterval(() => {
+      const top = topLatestRef.current; const bottom = bottomLatestRef.current;
+      if (!top || !bottom || (top === lastTop && bottom === lastBottom)) return;
+      lastTop = top; lastBottom = bottom;
+      samples.push({ top, bottom });
+    }, 50));
+
+    walkCalibTimersRef.current.push(setTimeout(() => {
+      clearWalkCalibTimers();
+      if (samples.length === 0) {
+        setWalkCalibration((prev) => ({ ...prev, countdown: null, currentStep: null }));
+        return;
+      }
+
+      const avg = (key: (s: typeof samples[0]) => number) =>
+        samples.reduce((sum, s) => sum + key(s), 0) / samples.length;
+      const neutral: NeutralOffset = {
+        topPitch:    avg((s) => s.top.angle.pitch),
+        topRoll:     avg((s) => s.top.angle.roll),
+        bottomPitch: avg((s) => s.bottom.angle.pitch),
+        bottomRoll:  avg((s) => s.bottom.angle.roll),
+      };
+      const motionG = stdDev(samples.map((s) => accelMagnitude(s.bottom)));
+
+      const cap = walkCaptureRef.current;
+      // Lean deltas measured from the standing zero (raw if step 1 isn't done yet, like desk).
+      const zero = cap.standing?.neutral;
+      const sagittalDiff = (neutral.topRoll - (zero?.topRoll ?? 0)) - (neutral.bottomRoll - (zero?.bottomRoll ?? 0));
+      const lateralDiff  = (neutral.topPitch - (zero?.topPitch ?? 0)) - (neutral.bottomPitch - (zero?.bottomPitch ?? 0));
+
+      let lowConfidence = false;
+      if (step === 1) {
+        cap.standing = { neutral, motionG };
+      } else if (step === 2) {
+        cap.maxForward = Math.max(Math.abs(sagittalDiff), 10);
+        // Orientation detection — see desk step 2 above.
+        if (Math.abs(sagittalDiff) >= MIN_RELIABLE_ORIENTATION_DEG) {
+          cap.sagittalSign = sagittalDiff < 0 ? -1 : 1;
+        } else {
+          lowConfidence = true;
+        }
+      } else if (step === 3) {
+        cap.maxBackward = Math.max(Math.abs(sagittalDiff), 5);
+      } else if (step === 4) {
+        cap.maxRight = Math.max(Math.abs(lateralDiff), 5);
+        // Orientation detection — see desk step 4 above.
+        if (Math.abs(lateralDiff) >= MIN_RELIABLE_ORIENTATION_DEG) {
+          cap.lateralSign = lateralDiff > 0 ? 1 : -1;
+        } else {
+          lowConfidence = true;
+        }
+      } else if (step === 5) {
+        cap.maxLeft = Math.max(Math.abs(lateralDiff), 5);
+      } else {
+        cap.walking = { neutral, motionG };
+        const still = cap.standing?.motionG ?? 0;
+        lowConfidence = motionG < MIN_WALKING_MOTION_G || motionG < still * MIN_WALK_TO_STILL_RATIO;
+      }
+
+      setWalkCalibration((prev) => {
+        const updated = [...prev.stepComplete];
+        updated[step - 1] = true;
+        const allDone = updated.every(Boolean);
+        const { standing, walking, maxForward, maxBackward, maxRight, maxLeft, sagittalSign, lateralSign } = cap;
+        if (allDone && standing && walking
+            && maxForward !== null && maxBackward !== null && maxRight !== null && maxLeft !== null) {
+          const baseline: WalkBaseline = {
+            standingNeutral: standing.neutral,
+            walkingNeutral:  walking.neutral,
+            maxForwardDeg:   maxForward,
+            maxBackwardDeg:  maxBackward,
+            maxRightDeg:     maxRight,
+            maxLeftDeg:      maxLeft,
+            // Same fallback as desk when steps 2/4 never got a reliable lean.
+            sagittalSign:    sagittalSign ?? DEFAULT_SAGITTAL_SIGN,
+            lateralSign:     lateralSign  ?? DEFAULT_LATERAL_SIGN,
+            stillMotionG:    standing.motionG,
+            walkingMotionG:  walking.motionG,
+            capturedAt:      new Date().toISOString(),
+          };
+          setWalkBaseline(baseline);
+          AsyncStorage.setItem(WALK_BASELINE_STORAGE_KEY, JSON.stringify(baseline))
+            .catch((e) => console.warn("[IMUContext] Failed to save walk baseline:", e));
+        }
+        return {
+          ...prev, stepComplete: updated, isComplete: allDone, countdown: 0,
+          currentStep: allDone ? null : step,
+          lowConfidenceStep: lowConfidence ? step : null,
+          standingNeutral: standing?.neutral ?? null,
+        };
+      });
+
+      walkCalibTimersRef.current.push(setTimeout(
+        () => setWalkCalibration((prev) => ({ ...prev, countdown: null, currentStep: null })), 1500,
+      ));
+    }, seconds * 1000));
+  }, []);
+
+  const resetWalkCalibration = useCallback(() => {
+    clearWalkCalibTimers();
+    walkCaptureRef.current = emptyWalkCapture();
+    setWalkBaseline(null);
+    setWalkCalibration(defaultWalkCalibration);
+    AsyncStorage.removeItem(WALK_BASELINE_STORAGE_KEY).catch(() => {});
+  }, []);
+
+  useEffect(() => () => clearWalkCalibTimers(), []);
+
   const resetCalibration = useCallback(() => {
     resetPostureStability();
     captureRef.current = {
@@ -1331,6 +1904,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       sagittalSign: null, lateralSign: null,
     };
     baselineRef.current    = null; neutralOffsetRef.current = null;
+    setDeskNeutral(null);
     emaRef.current.initialised = false;
     setClinicalBaseline(null); setIsNeutralCalibrated(false);
     setCalibration(defaultCalibration);
@@ -1426,6 +2000,26 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   // The app is alive but no data has arrived from the s'pots for a while,
   // with no disconnect event (e.g. a s'pot froze). End and save the session
   // rather than leave it silently open, and tell the user.
+  // s'troll: same rule — data stopped with no disconnect event → end and save it.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const last = lastStrollPacketAtRef.current;
+      if (
+        last === null ||
+        activeModeRef.current !== "walk" ||
+        strollDisconnectedRef.current || // a disconnect prompt already covers this
+        Date.now() - last < STALL_END_MS
+      ) return;
+      sentryBreadcrumb("s'pot data stalled — ending s'troll", { strollId: strollIdRef.current });
+      applyMode(null);
+      sendBackgroundAlert("session-stopped", SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
+      if (appActiveRef.current) {
+        setBrandAlert({ title: SESSION_STOPPED_TITLE, message: SESSION_STOPPED_BODY, buttons: [{ text: "ok" }] });
+      }
+    }, STALL_CHECK_MS);
+    return () => clearInterval(id);
+  }, [applyMode]);
+
   useEffect(() => {
     const id = setInterval(() => {
       const last = lastSessionPacketAtRef.current;
@@ -1450,11 +2044,31 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(id);
   }, [endSessionKeepConnected]);
 
-  // Lifts the post-end packet suppression; the next joint packet starts the session.
-  const startNewSession = useCallback(() => {
-    sessionEndedRef.current = false;
-    setSessionEnded(false);
-  }, []);
+  // ── Mode selection (one of s'it / s'troll at a time) ─────────────────────
+
+  const startMode = useCallback((mode: TrackingMode) => {
+    if (mode === activeModeRef.current) return;
+    if (mode === "walk") {
+      // Switching from s'it: end and save the seated session first.
+      if (sessionStartTimeRef.current !== null) endSessionKeepConnected();
+      applyMode("walk");
+    } else {
+      // Lift the post-end packet suppression; the next joint packet starts the session.
+      sessionEndedRef.current = false;
+      setSessionEnded(false);
+      applyMode("desk");
+    }
+  }, [endSessionKeepConnected, applyMode]);
+
+  const endMode = useCallback(() => {
+    if (activeModeRef.current === "desk" && sessionStartTimeRef.current !== null) {
+      endSessionKeepConnected(); // also clears the mode
+    } else {
+      applyMode(null);
+    }
+  }, [endSessionKeepConnected, applyMode]);
+
+  const startNewSession = useCallback(() => startMode("desk"), [startMode]);
 
   const registerStatsTick = useCallback((fn: ((state: DeskPostureState) => void) | null) => {
     statsTickRef.current = fn;
@@ -1466,20 +2080,121 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
   const bothConnected = topData.state.connected && bottomData.state.connected;
 
+  // ── Live s'troll recognition ──────────────────────────────────────────────
+  // standing_still vs walking: bottom s'pot |accel| std dev over the window vs
+  // the calibrated threshold (with hysteresis). Form while walking: angles
+  // averaged over the window, classified like desk mode from the walking zero.
+  // Paused during walk calibration so it can't fight the capture.
+  //
+  // Driven by every s'pot packet (the packet handler calls walkPacketRef), not
+  // a timer — same as s'it, so it keeps counting in the background, where
+  // timers stall but BLE packets keep arriving. No packets (a s'pot dropped)
+  // = nothing counted, so disconnected time is left out of the totals.
+  const walkCalibrating = walkCalibration.currentStep !== null;
+  useEffect(() => {
+    if (activeMode !== "walk" || !walkBaseline || walkCalibrating) {
+      walkPacketRef.current = null;
+      setWalkPosture(null);
+      return;
+    }
+    const threshold = walkMotionThreshold(walkBaseline);
+    const classifierBaseline = walkClassifierBaseline(walkBaseline);
+    const window: Array<{ at: number; top: ParsedIMU; bottom: ParsedIMU }> = [];
+    let lastTop: ParsedIMU | null = null; let lastBottom: ParsedIMU | null = null;
+    let lastEvalAt = 0;
+    let lastStatsPublishAt = 0;
+    let classified = false;
+    let activity: WalkActivity = "standing_still";
+    let formState: DeskPostureState | null = null;
+    let instantScore = 0;
+
+    walkPacketRef.current = (top, bottom) => {
+      const now = Date.now();
+      if (top !== lastTop || bottom !== lastBottom) {
+        lastTop = top; lastBottom = bottom;
+        window.push({ at: now, top, bottom });
+      }
+      while (window.length && now - window[0].at > WALK_WINDOW_MS) window.shift();
+
+      if (now - lastEvalAt < WALK_PUBLISH_MS) return;
+      const dt = lastEvalAt ? Math.min(now - lastEvalAt, WALK_MAX_TICK_MS) : 0;
+      lastEvalAt = now;
+      if (window.length < WALK_MIN_SAMPLES) return;
+      const prevActivity = activity; const prevState = formState;
+
+      const motion = stdDev(window.map((s) => accelMagnitude(s.bottom)));
+      activity = activity === "walking"
+        ? (motion >= threshold * WALK_EXIT_RATIO ? "walking" : "standing_still")
+        : (motion > threshold ? "walking" : "standing_still");
+
+      if (activity === "walking") {
+        const avg = (key: (s: typeof window[0]) => number) =>
+          window.reduce((sum, s) => sum + key(s), 0) / window.length;
+        const avgTop: ParsedIMU = {
+          ...top, angle: { pitch: avg((s) => s.top.angle.pitch), roll: avg((s) => s.top.angle.roll), yaw: top.angle.yaw },
+        };
+        const avgBottom: ParsedIMU = {
+          ...bottom, angle: { pitch: avg((s) => s.bottom.angle.pitch), roll: avg((s) => s.bottom.angle.roll), yaw: bottom.angle.yaw },
+        };
+        const result = classifySpinePosture(avgTop, avgBottom, classifierBaseline, formState);
+        formState = result.state as DeskPostureState;
+        instantScore = result.instantScore ?? 0;
+      } else {
+        formState = null;
+      }
+
+      // Totals: count the time since the last check under the current result.
+      const ws = walkSessionRef.current;
+      if (ws) {
+        if (!classified || activity !== prevActivity || formState !== prevState) ws.currentSince = now;
+        if (classified) {
+          ws.trackedMs += dt;
+          if (activity === "walking") {
+            ws.walkingMs += dt;
+            ws.scoreSumMs += instantScore * dt;
+            if (formState) ws.stateMs[formState] = (ws.stateMs[formState] ?? 0) + dt;
+          } else {
+            ws.standingMs += dt;
+          }
+        }
+        // Live status (Android notification / iOS Live Activity), also in the background.
+        liveStatusRef.current?.({
+          mode: "walk", state: formState, activity, sessionStartTimeMs: ws.startedAt,
+        });
+      }
+      classified = true;
+
+      // React state only while on screen (refs keep counting in the background).
+      if (!appActiveRef.current) return;
+      const next: WalkPostureResult = { activity, state: formState };
+      setWalkPosture((prev) =>
+        prev && prev.activity === next.activity && prev.state === next.state ? prev : next);
+      if (ws && now - lastStatsPublishAt >= WALK_STATS_PUBLISH_MS) {
+        lastStatsPublishAt = now;
+        setWalkSession({ ...ws, stateMs: { ...ws.stateMs } });
+      }
+    };
+
+    return () => { walkPacketRef.current = null; };
+  }, [activeMode, walkBaseline, walkCalibrating]);
+
+
   // Android: a foreground service is the only thing that keeps the BLE
   // stream, the JS session tracking and Supabase writes alive once the app is
   // backgrounded. iOS: the same calls start/end the live s'ession Live Activity
-  // (iOS keeps tracking alive itself via bluetooth-central). Starts when both
-  // s'pots connect (in the foreground, which iOS requires to start a Live
-  // Activity), stays up through an unexpected drop the user may still reconnect
-  // through (session still running), and stops at session end.
-  const trackingActive = sessionStartTimeMs !== null || (bothConnected && !sessionEnded);
+  // (iOS keeps tracking alive itself via bluetooth-central). Starts when the
+  // user starts s'it or s'troll (in the foreground, which iOS requires to start
+  // a Live Activity), stays up through an unexpected drop the user may still
+  // reconnect through (still running), and stops when the mode ends.
+  const trackingActive = sessionStartTimeMs !== null
+    || (bothConnected && !sessionEnded && activeMode === "desk")
+    || activeMode === "walk";
   useEffect(() => {
     if (!trackingActive) return;
     try {
       // Placeholder until the first live update: SessionLiveNotification then
       // keeps this same notification updated with posture, time and XP.
-      startTrackingService("s'pots connected", "starting your s'ession…");
+      startTrackingService("s'pots connected", activeModeRef.current === "walk" ? "starting your s'troll…" : "starting your s'ession…");
       sentryBreadcrumb("tracking service started");
     } catch (e) {
       captureError(e, "tracking-service-start");
@@ -1504,8 +2219,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     sensorsReady,
     discoveredDevices, isScanning, scan, connect, disconnect, disconnectAll,
     endSessionKeepConnected, startNewSession,
+    activeMode, startMode, endMode, deskNeutral,
     calibration, clinicalBaseline, isNeutralCalibrated,
     startCalibrationStep, resetCalibration,
+    walkCalibration, walkBaseline, startWalkCalibrationStep, resetWalkCalibration, walkPosture, walkSession,
     shs, cpl, timeInCurrentStateMs, sessionDurationMs, sessionStartTimeMs,
     neckAlignmentPercent, shoulderBalancePercent, upperBackPercent,
     shouldNudge, activeIntervention, confirmMovement, dismissIntervention,
@@ -1516,8 +2233,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     topData, bottomData, posture, bothConnected, sensorsReady,
     discoveredDevices, isScanning, scan, connect, disconnect, disconnectAll,
     endSessionKeepConnected, startNewSession,
+    activeMode, startMode, endMode, deskNeutral,
     calibration, clinicalBaseline, isNeutralCalibrated,
     startCalibrationStep, resetCalibration,
+    walkCalibration, walkBaseline, startWalkCalibrationStep, resetWalkCalibration, walkPosture, walkSession,
     shs, cpl, timeInCurrentStateMs, sessionDurationMs, sessionStartTimeMs,
     neckAlignmentPercent, shoulderBalancePercent, upperBackPercent,
     shouldNudge, activeIntervention, confirmMovement, dismissIntervention,

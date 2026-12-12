@@ -112,8 +112,20 @@ function LiveAngleReadout({ angleKey, label, color }: {
   label: string;
   color: string;
 }) {
-  const { posture } = useIMUContext();
-  const value = posture ? Math.abs(posture[angleKey]).toFixed(1) : "--";
+  const { posture, topSensor, bottomSensor, deskNeutral } = useIMUContext();
+  // `posture` only exists while an s'it session runs (it's smoothed, so prefer
+  // it). Otherwise — e.g. calibrating right after connecting, before picking a
+  // mode — compute the same angle from the raw s'pots and the seated zero.
+  let value = "--";
+  if (posture) {
+    value = Math.abs(posture[angleKey]).toFixed(1);
+  } else if (topSensor.latest && bottomSensor.latest) {
+    const t = topSensor.latest.angle; const b = bottomSensor.latest.angle; const n = deskNeutral;
+    const diff = angleKey === "pitchDiff"
+      ? (t.roll  - (n?.topRoll  ?? 0)) - (b.roll  - (n?.bottomRoll  ?? 0))   // sagittal
+      : (t.pitch - (n?.topPitch ?? 0)) - (b.pitch - (n?.bottomPitch ?? 0));  // lateral
+    value = Math.abs(diff).toFixed(1);
+  }
   return (
     <View style={[live.container, { borderColor: color }]}>
       <Text style={[live.label, { color }]}>{label}</Text>

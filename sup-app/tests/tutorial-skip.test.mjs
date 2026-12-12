@@ -36,7 +36,7 @@ function skip(tutorialStep, options = {}) {
 for (const [steps, prompt] of [
   [['goals-tip', 'data-tip', 'snapshot-tip', 'snapshot-tip-stats', 'goals-completed-tip', 'goals-pick-tip', 'goals-history-tip'], 'go-settings-tip'],
   [['settings-tip', 'coaching-tip'], 'go-sensor-tip'],
-  [['figure-tip', 'supdate-tip', 'end-session-tip'], 'go-stats-tip'],
+  [['modes-tip', 'figure-tip', 'supdate-tip', 'end-session-tip'], 'go-stats-tip'],
   [['stats-tip'], 'go-community-tip'],
   [['community-tip', 'community-scope-tip', 'community-podium-tip', 'community-full-tip'], 'go-profile-tip'],
 ]) {

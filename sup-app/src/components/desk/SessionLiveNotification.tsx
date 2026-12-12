@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { Platform } from "react-native";
-import { useIMUContext } from "@/src/contexts/IMUContext";
+import { useIMUContext, type TrackingMode } from "@/src/contexts/IMUContext";
+import type { WalkActivity } from "@/src/lib/imuParser";
 import { POSTURE_LABELS } from "@/src/lib/imuParser";
 import { formatSessionMins } from "@/src/lib/formatDuration";
 import { sessionXp } from "@/src/services/xp/xpRules";
@@ -36,15 +37,26 @@ export interface SessionLiveContent {
  *   "s'ession in progress · 24min"
  *   "🟢 good alignment · 10 xp so far"
  * or, if a s'pot dropped: "⚠️ a s'pot disconnected — open s'up to reconnect".
+ * s'troll instead shows walking / standing still and no XP:
+ *   "s'troll in progress · 12min" / "🟢 walking · good alignment"
  */
 export function buildSessionLiveContent(input: {
   durationMs: number;
   state: DeskPostureState | null;
   bothConnected: boolean;
+  mode?: TrackingMode;
+  activity?: WalkActivity | null;
 }): SessionLiveContent {
   const minutes = Math.max(0, Math.floor(input.durationMs / 60_000));
-  const title = `s'ession in progress · ${formatSessionMins(minutes)}`;
+  const stroll = input.mode === "walk";
+  const title = `${stroll ? "s'troll" : "s'ession"} in progress · ${formatSessionMins(minutes)}`;
   if (!input.bothConnected) return { title, body: "⚠️ a s'pot disconnected — open s'up to reconnect" };
+  if (stroll) {
+    if (input.activity === "walking" && input.state) {
+      return { title, body: `${STATE_DOT[input.state]} walking · ${POSTURE_LABELS[input.state]}` };
+    }
+    return { title, body: input.activity === "standing_still" ? "⏸️ standing still" : "reading your movement…" };
+  }
   const xp = sessionXp({ sit: input.durationMs });
   const posture = input.state ? `${STATE_DOT[input.state]} ${POSTURE_LABELS[input.state]}` : "reading your posture…";
   return { title, body: `${posture} · ${xp} xp so far` };
@@ -66,16 +78,26 @@ const keyOf = (c: SessionLiveContent) => `${c.title}\n${c.body}`;
  * When the session ends, IMUContext stops the service, removing the notification.
  */
 export default function SessionLiveNotification() {
-  const { sessionStartTimeMs, posture, bothConnected, registerLiveStatus } = useIMUContext();
+  const { sessionStartTimeMs, posture, bothConnected, registerLiveStatus, activeMode, walkSession, walkPosture } = useIMUContext();
   const enabled = Platform.OS === "android" || Platform.OS === "ios";
 
   // Latest known values: packets update these directly; renders refresh them too.
   const stateRef = useRef<DeskPostureState | null>(posture?.state ?? null);
-  const startRef = useRef<number | null>(sessionStartTimeMs);
+  // s'troll runs without an s'it session, so its start comes from walkSession.
+  const strollStart = activeMode === "walk" ? walkSession?.startedAt ?? null : null;
+  const startRef = useRef<number | null>(sessionStartTimeMs ?? strollStart);
   const connectedRef = useRef(bothConnected);
-  startRef.current = sessionStartTimeMs;
+  const modeRef = useRef<TrackingMode>(activeMode === "walk" ? "walk" : "desk");
+  const activityRef = useRef<WalkActivity | null>(walkPosture?.activity ?? null);
+  startRef.current = sessionStartTimeMs ?? strollStart;
   connectedRef.current = bothConnected;
-  if (posture?.state) stateRef.current = posture.state;
+  modeRef.current = activeMode === "walk" ? "walk" : "desk";
+  if (activeMode === "walk") {
+    stateRef.current = walkPosture?.state ?? null;
+    activityRef.current = walkPosture?.activity ?? null;
+  } else if (posture?.state) {
+    stateRef.current = posture.state;
+  }
 
   const shownKey = useRef<string | null>(null);
   const lastPostedAt = useRef(0);
@@ -92,6 +114,7 @@ export default function SessionLiveNotification() {
     }
     const content = buildSessionLiveContent({
       durationMs: Date.now() - start, state: stateRef.current, bothConnected: connectedRef.current,
+      mode: modeRef.current, activity: activityRef.current,
     });
     const key = keyOf(content);
     if (key === shownKey.current) return;
@@ -113,13 +136,17 @@ export default function SessionLiveNotification() {
     registerLiveStatus((update) => {
       stateRef.current = update.state;
       startRef.current = update.sessionStartTimeMs;
+      modeRef.current = update.mode ?? "desk";
+      activityRef.current = update.activity ?? null;
       maybePost();
     });
     return () => registerLiveStatus(null);
   }, [enabled, registerLiveStatus, maybePost]);
 
   // Session start/end, connection changes and foreground posture updates.
-  useEffect(() => { maybePost(); }, [sessionStartTimeMs, bothConnected, posture?.state, maybePost]);
+  useEffect(() => { maybePost(); }, [
+    sessionStartTimeMs, strollStart, bothConnected, posture?.state, walkPosture?.state, walkPosture?.activity, maybePost,
+  ]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 

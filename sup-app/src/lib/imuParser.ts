@@ -87,6 +87,74 @@ export interface NeutralOffset {
 }
 
 /**
+ * Walk-mode calibration baseline (6 steps).
+ *
+ *   1 stand tall & still · 2 lean forward · 3 lean backward ·
+ *   4 lean right · 5 lean left · 6 walk naturally
+ *
+ * Activity states: standing_still / walking — told apart by how much the
+ * bottom s'pot moves (see walkMotionThreshold). Form states while walking are
+ * the same as desk mode, from classifySpinePosture() with angles averaged over
+ * ~2s of strides, measured from `walkingNeutral` (see walkClassifierBaseline).
+ * Like desk, the fixed degree bands are not rescaled by the lean ranges —
+ * leans (captured standing, from `standingNeutral`) set mounting orientation
+ * and are shown to the user.
+ */
+export interface WalkBaseline {
+  /** Step 1 — angles standing tall and still. */
+  standingNeutral: NeutralOffset;
+  /** Step 6 — angles averaged while walking naturally with good posture. */
+  walkingNeutral:  NeutralOffset;
+  /** Steps 2–5 — standing lean ranges (deg), same meaning as ClinicalBaseline's. */
+  maxForwardDeg:   number;
+  maxBackwardDeg:  number;
+  maxRightDeg:     number;
+  maxLeftDeg:      number;
+  /** Mounting orientation detected from steps 2 / 4 (see ClinicalBaseline). */
+  sagittalSign:    1 | -1;
+  lateralSign:     1 | -1;
+  /** Std dev of bottom s'pot |accel| (g) while standing still (step 1). */
+  stillMotionG:    number;
+  /** Std dev of bottom s'pot |accel| (g) while walking (step 6). */
+  walkingMotionG:  number;
+  capturedAt:      string;
+}
+
+export type WalkActivity = "standing_still" | "walking";
+
+/** Motion level (g) above which the user counts as walking — halfway between still and walking. */
+export function walkMotionThreshold(b: WalkBaseline): number {
+  return (b.stillMotionG + b.walkingMotionG) / 2;
+}
+
+/** The baseline classifySpinePosture() uses for walking form: walking zero + standing-detected orientation. */
+export function walkClassifierBaseline(b: WalkBaseline): ClinicalBaseline {
+  return {
+    neutral:        b.walkingNeutral,
+    maxForwardDeg:  b.maxForwardDeg,
+    maxBackwardDeg: b.maxBackwardDeg,
+    maxRightDeg:    b.maxRightDeg,
+    maxLeftDeg:     b.maxLeftDeg,
+    capturedAt:     b.capturedAt,
+    sagittalSign:   b.sagittalSign,
+    lateralSign:    b.lateralSign,
+  };
+}
+
+/** Std dev of a list of numbers (0 for fewer than 2). */
+export function stdDev(values: number[]): number {
+  if (values.length < 2) return 0;
+  const mean = values.reduce((s, v) => s + v, 0) / values.length;
+  return Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length);
+}
+
+/** |accel| in g. */
+export function accelMagnitude(imu: ParsedIMU): number {
+  const { x, y, z } = imu.accel;
+  return Math.sqrt(x * x + y * y + z * z);
+}
+
+/**
  * Full 5-position calibration baseline.
  */
 export interface ClinicalBaseline {

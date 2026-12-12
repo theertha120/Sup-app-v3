@@ -53,6 +53,16 @@ test('a dropped s’pot replaces the posture line with a reconnect warning', () 
     "⚠️ a s'pot disconnected — open s'up to reconnect");
 });
 
+test("s'troll text shows walking form or standing still, and no XP", () => {
+  const { mod } = component();
+  assert.deepEqual(mod.buildSessionLiveContent({ durationMs: 12 * MIN, state: 'upright', activity: 'walking', mode: 'walk', bothConnected: true }),
+    { title: "s'troll in progress · 12min", body: '🟢 walking · good alignment' });
+  assert.equal(mod.buildSessionLiveContent({ durationMs: 0, state: null, activity: 'standing_still', mode: 'walk', bothConnected: true }).body,
+    '⏸️ standing still');
+  assert.equal(mod.buildSessionLiveContent({ durationMs: 0, state: null, mode: 'walk', bothConnected: true }).body,
+    'reading your movement…');
+});
+
 // ─── Updating the foreground service's notification ──────────────────────────
 
 test('a running session puts its live status into the foreground service notification', () => {
