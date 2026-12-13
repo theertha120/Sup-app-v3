@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ParsedIMU } from '../../lib/imuParser';
-import { angleDelta, createSquatTracker, type SquatReading } from './squatTracker';
+import { createSquatTracker, type SquatReading } from './squatTracker';
 import {
   SQUAT_CAPTURE_MS, emptySquatCaptures, readAngles, meanSquatAngles, stableSquatHold,
   squatAngles, replaceSquatCapture, calibrationPrerequisite, buildSquatBaseline, validSquatBaseline,
@@ -103,16 +103,11 @@ export function useSquatTracking(active: boolean) {
           if (c.index === 1 && Math.abs(values.excursion) < 6) {
             setError('we could not distinguish this squat from standing using the back angles. check placement and retry a comfortable squat.'); return;
           }
-          if (c.index > 1) {
+          // Backward extension can bring both back sensors near their standing
+          // angles while the legs stay bent, so those angles cannot gate step 4.
+          if (c.index > 1 && c.index !== 3) {
             const squatDirection = Math.sign(squatAngles(records[1]!.angles, standing).excursion);
-            // Backward extension can cancel the top/bottom average even while
-            // the lower back remains displaced in its calibrated squat direction.
-            const lowerReference = angleDelta(records[1]!.angles.bottomRoll, standing.bottomRoll);
-            const lowerMovement = angleDelta(angles.bottomRoll, standing.bottomRoll);
-            const backwardPositionSupported = c.index === 3
-              && Math.abs(lowerReference) >= 6
-              && lowerMovement * Math.sign(lowerReference) >= 6;
-            if (values.excursion * squatDirection < 6 && !backwardPositionSupported) {
+            if (values.excursion * squatDirection < 6) {
               setError('return to your comfortable squat before capturing this form position.'); return;
             }
           }

@@ -73,8 +73,21 @@ test('backward form capture can bring the torso average near standing while lowe
  s.stream(400,8,-16);s.ctx().squat.captureStep(3);s.rerender();s.stream(3300,8,-16);
  assert.ok(s.ctx().squat.captures[3],s.ctx().squat.error);
 });
-test('backward form capture still rejects returning both sensors to standing',async()=>{
+test('backward form capture accepts stable back angles near standing without inferring leg position',async()=>{
  const s=await setup();s.ctx().squat.captureStep(3);s.rerender();s.stream(3300);
+ assert.notEqual(s.ctx().squat.captures[3].capturedAt,capturedAt);
+ assert.equal(s.ctx().squat.captures[3].angles.topRoll,0);
+ assert.equal(s.ctx().squat.captures[3].angles.bottomRoll,0);
+ assert.equal(s.ctx().squat.error,null);
+});
+test('backward form capture still rejects unstable readings',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(3);s.rerender();
+ for(let i=0;i<33;i++)s.stream(100,i%2 ? 10 : -10,0);
  assert.equal(s.ctx().squat.captures[3].capturedAt,capturedAt);
+ assert.match(s.ctx().squat.error,/hold the position still/);
+});
+test('other form captures retain the comfortable squat check',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(4);s.rerender();s.stream(3300);
+ assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);
  assert.match(s.ctx().squat.error,/return to your comfortable squat/);
 });
