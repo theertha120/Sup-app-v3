@@ -18,9 +18,11 @@ export default function SquatModeView({ onStart }: {
     return <View style={styles.section}>
     <View style={styles.card}>
       {running && <Text style={styles.title}>{!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]}</Text>}
-      <SquatFigure height={190} progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
-      <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
-      <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
+      <SquatFigure height={220} progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
+      <View style={styles.counter}>
+        <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
+        <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
+      </View>
       {live && !r?.ready && <PressFeedback style={styles.button} onPress={squat.setStandingPosition}>
         <Text style={styles.buttonText}>set standing position</Text>
       </PressFeedback>}
@@ -39,4 +41,4 @@ export default function SquatModeView({ onStart }: {
     </View>}
   </View>;
 }
-const styles = StyleSheet.create({ section: { alignSelf: 'stretch', gap: 14, marginBottom: 18 }, card: { padding: 18, borderRadius: 26, backgroundColor: 'white', borderWidth: 1, borderColor: '#E8E1F5', gap: 10 }, title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: colours.primary, textAlign: 'center' }, count: { fontSize: 52, fontWeight: '600', fontVariant: ['tabular-nums'], color: colours.primary, textAlign: 'center' }, text: { fontSize: 14, fontFamily: 'Agrandir-Regular', color: colours.textPrimary, lineHeight: 22, textAlign: 'center' }, note: { fontSize: 12, fontFamily: 'Agrandir-Regular', color: colours.textSecondary, lineHeight: 18, textAlign: 'center' }, button: { padding: 16, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' }, buttonText: { color: 'white', fontFamily: 'Agrandir-Regular', fontSize: 16 } });
+const styles = StyleSheet.create({ section: { alignSelf: 'stretch', gap: 14, marginBottom: 18 }, card: { padding: 18, borderRadius: 26, backgroundColor: 'white', borderWidth: 1, borderColor: '#E8E1F5', gap: 10 }, title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: colours.primary, textAlign: 'center' }, counter: { alignItems: 'center', gap: 0 }, count: { fontSize: 42, lineHeight: 46, fontWeight: '600', fontVariant: ['tabular-nums'], color: colours.primary, textAlign: 'center' }, text: { fontSize: 14, fontFamily: 'Agrandir-Regular', color: colours.textPrimary, lineHeight: 22, textAlign: 'center' }, note: { fontSize: 12, fontFamily: 'Agrandir-Regular', color: colours.textSecondary, lineHeight: 18, textAlign: 'center' }, button: { padding: 16, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' }, buttonText: { color: 'white', fontFamily: 'Agrandir-Regular', fontSize: 16 } });
