@@ -38,7 +38,9 @@ interface Props {
   complete: boolean;
 }
 
-function Demo({ step }: { step: CalibrationStepView }) {
+const STEP_COLORS = [colours.primary, '#2E7D32', '#BA7517', '#7B5EA7', '#993C56', '#1D7A6E', '#2E7D32'];
+
+function Demo({ step, color }: { step: CalibrationStepView; color: string }) {
   const [moving, setMoving] = useState(false);
   const reducedMotion = useReducedMotion();
   useEffect(() => {
@@ -52,7 +54,7 @@ function Demo({ step }: { step: CalibrationStepView }) {
     progress={step.squatDemo ? (target ? step.squatAmount : 0) : step.squatAmount}
     pose={target ? step.pose : UPRIGHT}
     duration={900}
-    color={colours.primary}
+    color={color}
   />;
 }
 
@@ -63,6 +65,7 @@ export default function SquatCalibrationModal(props: Props) {
   useEffect(() => { if (visible) setSummary(complete); }, [visible, complete]);
   const step = steps[selected];
   const saved = results[selected];
+  const stepColor = STEP_COLORS[selected] ?? colours.primary;
   const choose = (index: number) => { if (!capturing) { setSummary(false); onSelect(index); } };
   return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
     <View style={s.overlay}>
@@ -74,55 +77,81 @@ export default function SquatCalibrationModal(props: Props) {
               <Ionicons name="close" size={24} color={colours.textSecondary} />
             </PressFeedback>
           </View>
-          <View style={s.numbers} accessibilityRole="tablist">
-            {steps.map((item, index) => <PressFeedback key={item.title} onPress={() => choose(index)}
-              disabled={capturing} accessibilityRole="tab"
-              accessibilityLabel={`step ${index + 1}: ${item.title}${results[index] ? ', captured' : ''}`}
-              accessibilityState={{ selected: !summary && index === selected, disabled: capturing }}
-              style={[s.number, results[index] && s.capturedNumber, !summary && index === selected && s.selectedNumber]}>
-              <Text style={[s.numberText, !summary && index === selected && s.selectedText]}>{index + 1}</Text>
-            </PressFeedback>)}
-          </View>
           {summary ? <>
-            <Ionicons style={s.check} name="checkmark-circle" size={52} color="#4CAF50" />
-            <Text style={s.centerTitle}>calibration complete</Text>
-            <Text style={s.hint}>tap a number to review or recapture a step. the angles describe your sensors, not squat depth.</Text>
+            <Ionicons style={s.check} name="checkmark-circle" size={56} color="#4CAF50" />
+            <Text style={s.completeTitle}>calibration complete</Text>
+            <Text style={s.hint}>your squat references and movement range are saved. these angles describe your sensors, not squat depth.</Text>
             {results.map((result, index) => result && <View key={steps[index].title} style={s.result}>
               <Text style={s.title}>{index + 1}. {steps[index].title}</Text>
               {result.rows.map(row => <View key={row.label} style={s.row}><Text style={s.text}>{row.label}</Text><Text style={s.value}>{row.value}</Text></View>)}
               <Text style={s.hint}>{new Date(result.capturedAt).toLocaleString()}</Text>
             </View>)}
-            <PressFeedback style={s.primary} onPress={onClose}><Text style={s.primaryText}>done</Text></PressFeedback>
-            <PressFeedback style={s.secondary} onPress={() => { onRestart(); setSummary(false); }}><Text style={s.link}>redo all steps</Text></PressFeedback>
+            <View style={s.actions}>
+              <PressFeedback style={s.secondary} onPress={() => { onRestart(); setSummary(false); }}><Text style={s.secondaryText}>redo calibration</Text></PressFeedback>
+              <PressFeedback style={s.primary} onPress={onClose}><Text style={s.primaryText}>done</Text></PressFeedback>
+            </View>
+            <Text style={s.hint}>or recalibrate just one step:</Text>
+            <View style={s.numbers} accessibilityRole="tablist">
+              {steps.map((item,index) => <PressFeedback key={item.title} accessibilityRole="tab"
+                accessibilityLabel={`step ${index + 1}: ${item.title}, captured`}
+                accessibilityState={{ selected: false }} onPress={() => choose(index)}
+                style={[s.number, { borderColor: STEP_COLORS[index] }]}>
+                <Text style={[s.numberText, { color: STEP_COLORS[index] }]}>{index + 1}</Text>
+              </PressFeedback>)}
+            </View>
           </> : <>
             {complete && <PressFeedback onPress={() => setSummary(true)}><Text style={s.link}>back to summary</Text></PressFeedback>}
-            <Text style={s.centerTitle}>step {selected + 1} of {steps.length} · {step.title}</Text>
-            <Demo key={selected} step={step} />
+            <View style={s.dots} accessibilityRole="tablist">
+              {steps.map((item,index) => <PressFeedback key={item.title} disabled={capturing} onPress={() => choose(index)}
+                accessibilityRole="tab" accessibilityLabel={`step ${index + 1}: ${item.title}${results[index] ? ', captured' : ''}`}
+                accessibilityState={{ selected: index === selected, disabled: capturing }} hitSlop={8} style={s.dotTouch}>
+                <View style={{ width: results[index] ? 24 : 8, height: 8, borderRadius: 4,
+                  backgroundColor: results[index] || index === selected ? STEP_COLORS[index] : '#E0E0E0',
+                  opacity: index === selected ? 1 : results[index] ? 0.8 : 0.4 }} />
+              </PressFeedback>)}
+            </View>
+            <Text style={[s.centerTitle, { color: stepColor }]}>step {selected + 1} of {steps.length} — {step.title}</Text>
+            <Demo key={selected} step={step} color={stepColor} />
             <Text style={s.instruction}>{step.instruction}</Text>
             <Text style={s.hint}>{step.hint}</Text>
-            <View style={s.live}>
-              <Text style={s.link}>{capturing ? 'capturing live angles' : 'live angles'}</Text>
-              {liveRows.map(row => <View key={row.label} style={s.row}><Text style={s.text}>{row.label}</Text><Text style={[s.angle, liveRows.length > 1 && s.compactAngle]}>{row.value}</Text></View>)}
-              <Text style={s.hint}>{liveHint}</Text>
-            </View>
+            {(!saved || capturing) && <View style={[s.live, { borderColor: stepColor }]}>
+              {capturing && <Text style={[s.liveLabel, { color: stepColor }]}>capturing live angles</Text>}
+              {liveRows.map(row => <View key={row.label} style={s.liveReading}>
+                <Text style={[s.liveLabel, { color: stepColor }]}>{row.label}</Text>
+                <Text style={[s.angle, { color: stepColor }, liveRows.length > 1 && s.compactAngle]}>{row.value}</Text>
+              </View>)}
+              <Text style={s.liveHint}>{liveHint}</Text>
+            </View>}
             {warning && <Text style={s.warning}>{warning}</Text>}
             {error && <Text accessibilityRole="alert" style={s.warning}>{error}</Text>}
             {capturing ? <View style={s.countdown}>
-              <Text style={s.count}>{countdown}</Text><Text style={s.hint}>{step.movementCapture ? 'keep moving through the squat and return to standing' : 'hold this position still…'}</Text>
+              <Text style={[s.count, { color: stepColor }]}>{countdown}</Text><Text style={s.hint}>{step.movementCapture ? 'keep moving through the squat and return to standing' : 'hold still…'}</Text>
               <PressFeedback onPress={onClose}><Text style={s.link}>cancel and close</Text></PressFeedback>
             </View> : <>
-              {saved && <View style={s.result}>
-                <Text style={s.title}>✓ reading saved</Text>
-                {saved.rows.map(row => <View key={row.label} style={s.row}><Text style={s.text}>{row.label}</Text><Text style={s.value}>{row.value}</Text></View>)}
-                <Text style={s.hint}>{new Date(saved.capturedAt).toLocaleString()}</Text>
-              </View>}
-              <PressFeedback disabled={!canCapture} onPress={onCapture} style={[s.primary, !canCapture && s.disabled]}>
-                <Text style={s.primaryText}>{saved ? 'redo this step' : `start · ${step.seconds} seconds`}</Text>
-              </PressFeedback>
+              {saved && <>
+                <View style={s.savedBanner}>
+                  <Ionicons name="checkmark-circle" size={28} color="#4CAF50" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.savedTitle}>reading saved</Text>
+                    <Text style={s.savedHint}>you can move freely now</Text>
+                  </View>
+                </View>
+                <View style={s.result}>
+                  {saved.rows.map(row => <View key={row.label} style={s.row}><Text style={s.text}>{row.label}</Text><Text style={s.value}>{row.value}</Text></View>)}
+                  <Text style={s.hint}>{new Date(saved.capturedAt).toLocaleString()}</Text>
+                </View>
+              </>}
               <View style={s.actions}>
-                {selected > 0 && <PressFeedback style={s.secondary} onPress={() => choose(selected - 1)}><Text style={s.link}>back</Text></PressFeedback>}
-                {selected < steps.length - 1 && <PressFeedback disabled={!saved} style={[s.secondary, !saved && s.disabled]} onPress={() => choose(selected + 1)}><Text style={s.link}>next step</Text></PressFeedback>}
-                {selected === steps.length - 1 && complete && <PressFeedback style={s.secondary} onPress={() => setSummary(true)}><Text style={s.link}>view summary</Text></PressFeedback>}
+                {saved ? <>
+                  <PressFeedback disabled={!canCapture} style={[s.secondary, !canCapture && s.disabled]} onPress={onCapture}><Text style={s.secondaryText}>redo this step</Text></PressFeedback>
+                  {selected < steps.length - 1 ? <PressFeedback style={[s.primary, s.next]} onPress={() => choose(selected + 1)}><Text style={s.primaryText}>next step →</Text></PressFeedback>
+                    : complete && <PressFeedback style={[s.primary, s.next]} onPress={() => setSummary(true)}><Text style={s.primaryText}>view summary</Text></PressFeedback>}
+                </> : <>
+                  {selected > 0 && <PressFeedback style={s.secondary} onPress={() => choose(selected - 1)}><Text style={s.secondaryText}>back</Text></PressFeedback>}
+                  <PressFeedback disabled={!canCapture} onPress={onCapture} style={[s.primary, { backgroundColor: stepColor, flex: 2 }, !canCapture && s.disabled]}>
+                    <Text style={s.primaryText}>{step.movementCapture ? `start — squat for ${step.seconds} seconds` : `start — hold for ${step.seconds} seconds`}</Text>
+                  </PressFeedback>
+                </>}
               </View>
             </>}
           </>}
@@ -133,31 +162,41 @@ export default function SquatCalibrationModal(props: Props) {
 }
 const s = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%' },
   content: { padding: 24, paddingBottom: 40, gap: 16 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  title: { fontSize: 15, fontWeight: '700', color: colours.textPrimary },
-  centerTitle: { fontSize: 17, fontWeight: '700', color: colours.primary, textAlign: 'center' },
-  text: { fontSize: 13, color: colours.textSecondary, flexShrink: 1 },
-  instruction: { fontSize: 15, lineHeight: 23, color: colours.textPrimary, textAlign: 'center' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  title: { fontSize: 16, fontWeight: '700', color: colours.textPrimary },
+  centerTitle: { fontSize: 14, fontWeight: '600', textAlign: 'center', letterSpacing: 0.2 },
+  completeTitle: { fontSize: 22, fontWeight: '700', color: colours.textPrimary, textAlign: 'center' },
+  text: { fontSize: 14, color: colours.textPrimary, flexShrink: 1 },
+  instruction: { fontSize: 15, lineHeight: 22, color: colours.textPrimary, textAlign: 'center' },
   hint: { fontSize: 12, lineHeight: 18, color: colours.textSecondary, textAlign: 'center' },
-  numbers: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 6 },
-  number: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0EDF6', borderWidth: 1, borderColor: '#E0D9EF' },
-  capturedNumber: { borderColor: '#4CAF50', backgroundColor: '#E8F5E9' },
-  selectedNumber: { backgroundColor: colours.primary, borderColor: colours.primary },
-  numberText: { fontWeight: '700', color: colours.primary }, selectedText: { color: 'white' },
-  live: { padding: 16, borderRadius: 16, borderWidth: 1.5, borderColor: colours.primary, gap: 8 },
+  dots: { flexDirection: 'row', gap: 6, justifyContent: 'center', marginBottom: 4 },
+  dotTouch: { paddingVertical: 6 },
+  numbers: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 },
+  number: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
+  numberText: { fontSize: 14, fontWeight: '700' },
+  live: { paddingVertical: 12, paddingHorizontal: 20, borderRadius: 16, borderWidth: 1.5, alignItems: 'center', gap: 8, backgroundColor: 'white' },
+  liveReading: { alignItems: 'center', alignSelf: 'stretch' },
+  liveLabel: { fontSize: 11, fontWeight: '600', letterSpacing: 0.3 },
+  liveHint: { fontSize: 11, color: '#999', marginTop: 2, textAlign: 'center' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  compactAngle: { fontSize: 18 },
-  angle: { flexShrink: 1, textAlign: 'right', fontSize: 26, fontWeight: '700', color: colours.primary },
-  value: { fontSize: 14, fontWeight: '600', color: colours.primary },
-  result: { backgroundColor: '#F4F1FA', borderRadius: 16, padding: 16, gap: 10 },
-  primary: { backgroundColor: colours.primary, padding: 16, borderRadius: 24, alignItems: 'center' },
-  primaryText: { color: 'white', fontSize: 15, fontWeight: '600' },
-  secondary: { padding: 12, flexGrow: 1, alignItems: 'center' },
+  compactAngle: { fontSize: 22, lineHeight: 30 },
+  angle: { fontSize: 48, fontWeight: '800', lineHeight: 56, textAlign: 'center' },
+  value: { fontSize: 14, fontWeight: '700', color: colours.primary },
+  result: { backgroundColor: '#F5F3FF', borderRadius: 16, padding: 16, gap: 10 },
+  savedBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#F0FAF4', borderRadius: 14 },
+  savedTitle: { fontSize: 15, fontWeight: '700', color: '#2E7D32' },
+  savedHint: { fontSize: 12, color: '#4CAF50', marginTop: 2 },
+  primary: { flex: 1, minHeight: 50, backgroundColor: colours.primary, paddingVertical: 14, paddingHorizontal: 8, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  primaryText: { color: '#fff', fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  next: { backgroundColor: '#4CAF50' },
+  secondary: { flex: 1, minHeight: 50, paddingVertical: 14, paddingHorizontal: 8, borderRadius: 30, borderWidth: 1.5, borderColor: colours.border, alignItems: 'center', justifyContent: 'center' },
+  secondaryText: { fontSize: 14, fontWeight: '600', color: colours.textSecondary, textAlign: 'center' },
   link: { color: colours.primary, fontSize: 13, textAlign: 'center' },
-  actions: { flexDirection: 'row', justifyContent: 'space-between' },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 12, alignItems: 'stretch' },
   disabled: { opacity: 0.4 }, warning: { color: '#A34316', backgroundColor: '#FFF3E0', padding: 12, borderRadius: 12 },
-  countdown: { alignItems: 'center', gap: 10 }, count: { fontSize: 64, color: colours.primary, fontWeight: '800' },
-  check: { alignSelf: 'center' },
+  countdown: { alignItems: 'center', gap: 10, paddingVertical: 8 },
+  count: { fontSize: 80, fontWeight: '800', lineHeight: 88 },
+  check: { alignSelf: 'center', marginTop: 8 },
 });

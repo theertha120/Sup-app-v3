@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useIMUContext } from '../../contexts/IMUContext';
 import PressFeedback from '../../components/ui/PressFeedback';
 import { UPRIGHT, FORWARD_LEAN, BACKWARD_LEAN, TILTED_RIGHT, TILTED_LEFT } from '../../components/desk/DeskPostureFigure';
@@ -70,14 +71,19 @@ export default function SquatCalibration() {
     }
   }
   return <View style={s.body}>
-    <Text style={s.description}>calibrate in a comfortable squat, then capture a down-and-up movement. each step shows live angles and saves its reading for review.</Text>
+    <Text style={s.description}>7-step calibration: your standing reference, back-form positions in a comfortable squat, and your squat movement, so s’up can follow you lowering and rising.</Text>
     <View style={s.overview}>
       <View style={s.figure}><SquatFigure progress={0.75} color={colours.primary} /></View>
       <View style={s.list}>
-        {SQUAT_STEPS.map((title,index) => <Text key={title} style={s.item}>{squat.captures[index] ? '✓' : '○'} {title}</Text>)}
+        {SQUAT_STEPS.map((title,index) => <View key={title} style={s.checkRow}>
+          <Ionicons name={squat.captures[index] ? 'checkmark-circle' : 'ellipse-outline'} size={14} color={squat.captures[index] ? '#4CAF50' : '#ccc'} />
+          <Text style={s.item}>{title}</Text>
+        </View>)}
       </View>
     </View>
-    <PressFeedback style={s.button} onPress={() => setVisible(true)}><Text style={s.buttonText}>{squat.complete ? 'review / re-calibrate' : 'calibrate now'}</Text></PressFeedback>
+    <PressFeedback style={[s.button, squat.complete && { backgroundColor: colours.primary }]} onPress={() => setVisible(true)}>
+      <Ionicons name="sync-outline" size={16} color={squat.complete ? '#fff' : colours.primary} />
+      <Text style={[s.buttonText, squat.complete && { color: '#fff' }]}>{squat.complete ? 'review / re-calibrate' : 'calibrate now'}</Text></PressFeedback>
     {squat.baseline && <Text style={s.note}>✓ calibrated {new Date(squat.baseline.capturedAt).toLocaleString()}</Text>}
     <SquatCalibrationModal visible={visible} onClose={close} steps={SQUAT_CALIBRATION_VIEWS}
       selected={squat.step} onSelect={squat.selectStep}
@@ -88,11 +94,13 @@ export default function SquatCalibration() {
   </View>;
 }
 const s = StyleSheet.create({
-  body: { gap: 14 }, description: { fontSize: 14, lineHeight: 21, color: colours.textSecondary, fontFamily: 'Agrandir-Regular' },
+  body: { gap: 14 }, description: { fontSize: 13, lineHeight: 19, color: colours.textSecondary, fontFamily: 'Agrandir-Regular' },
   overview: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   figure: { width: 100, height: 145, alignItems: 'center', justifyContent: 'center', transform: [{ scale: 0.5 }] },
-  list: { flex: 1, gap: 6 }, item: { fontSize: 12, lineHeight: 17, color: colours.textPrimary },
-  button: { padding: 15, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' },
-  buttonText: { color: 'white', fontFamily: 'Agrandir-Regular' },
-  note: { color: colours.textSecondary, fontSize: 12, textAlign: 'center' },
+  list: { flex: 1, gap: 6 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  item: { flex: 1, fontSize: 12, color: colours.textPrimary, fontFamily: 'Agrandir-Regular' },
+  button: { flexDirection: 'row', gap: 6, borderWidth: 1.5, borderColor: colours.primary, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
+  buttonText: { fontSize: 13, fontWeight: '600', color: colours.primary, fontFamily: 'Agrandir-Regular' },
+  note: { color: '#4CAF50', fontSize: 11, fontWeight: '600', fontFamily: 'Agrandir-Regular', textAlign: 'center' },
 });
