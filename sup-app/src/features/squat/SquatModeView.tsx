@@ -18,7 +18,7 @@ export default function SquatModeView({ onStart }: {
     return <View style={styles.section}>
     <View style={styles.card}>
       <Text style={styles.title}>{running ? (!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]) : 's’quat'}</Text>
-      <SquatFigure progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
+      <SquatFigure height={190} progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
       <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
       <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
       {live && !r?.ready && <PressFeedback style={styles.button} onPress={squat.setStandingPosition}>

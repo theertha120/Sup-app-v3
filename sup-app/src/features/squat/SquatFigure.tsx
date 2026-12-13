@@ -20,7 +20,8 @@ function geometry(progress: number, pose: Joints) {
         leg: `M ${hx} ${hy} L ${100 + 30 * progress} ${182 + 8 * progress} L 100 232 L 121 232`,
         arm: `M ${shoulder.x} ${shoulder.y + 5} L ${shoulder.x + 8 + 23 * progress} ${shoulder.y + 35} L ${shoulder.x + 18 + 45 * progress} ${shoulder.y + 42 - 15 * progress}` };
 }
-export default function SquatFigure({ progress = 0, state = 'upright', color = '#4CAF50', pose: poseOverride, duration = 160 }: {
+export default function SquatFigure({ progress = 0, state = 'upright', color = '#4CAF50', pose: poseOverride, duration = 160, height = 290 }: {
+    height?: number;
     pose?: Joints;
     duration?: number;
     progress?: number;
@@ -36,8 +37,8 @@ export default function SquatFigure({ progress = 0, state = 'upright', color = '
     const torso = useAnimatedProps(() => ({ d: geometry(amount.value, pose.value).torso }));
     const leg = useAnimatedProps(() => ({ d: geometry(amount.value, pose.value).leg }));
     const arm = useAnimatedProps(() => ({ d: geometry(amount.value, pose.value).arm }));
-    return <View accessible accessibilityLabel="Illustration of squat movement, not measured leg position" style={{ height: 290, alignItems: 'center' }}>
-    <Svg width="240" height="290" viewBox="0 0 200 250">
+    return <View accessible accessibilityLabel="Illustration of squat movement, not measured leg position" style={{ height, alignItems: 'center' }}>
+    <Svg width={height * 240 / 290} height={height} viewBox="0 0 200 250">
       <Line x1="50" y1="241" x2="150" y2="241" stroke="#DDD4F1" strokeWidth="2"/>
       <APath animatedProps={leg} stroke={color} strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
       <APath animatedProps={torso} stroke={color} strokeWidth="12" strokeLinecap="round" fill="none"/>
