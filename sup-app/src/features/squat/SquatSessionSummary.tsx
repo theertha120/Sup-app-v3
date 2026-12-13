@@ -1,58 +1,52 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import PressFeedback from '../../components/ui/PressFeedback';
 import { POSTURE_LABELS, type PostureState } from '../../lib/imuParser';
 import { colours } from '../../../theme/colours';
 import type { SquatCycle } from './squatTracker';
 
-function formStyle(form: PostureState) {
-  if (form === 'upright') return { color: '#2E7D32', background: '#EDF8EF', icon: 'checkmark' as const };
-  if (form === 'severe') return { color: '#B3261E', background: '#FDEDEC', icon: 'alert' as const };
-  return { color: '#98600A', background: '#FFF5E3', icon: 'remove' as const };
-}
+const FORM_COLORS: Record<PostureState, string> = {
+  upright: '#2E7D32', transition: '#98600A', forward_lean: '#B87415',
+  slouched: '#8256A5', severe: '#B3261E', tilted_left: '#247D78', tilted_right: '#A03D62',
+};
 
 export default function SquatSessionSummary({ cycles }: { cycles: SquatCycle[] }) {
-  const [selected, setSelected] = useState(0);
   const [expanded, setExpanded] = useState(false);
   if (!cycles.length) return null;
-  const rep = cycles[selected] ?? cycles[0];
-  const appearance = formStyle(rep.form);
-  const average = cycles.reduce((sum, cycle) => sum + cycle.durationMs, 0) / cycles.length / 1000;
+  const counts = cycles.reduce<Partial<Record<PostureState, number>>>((result, cycle) => {
+    result[cycle.form] = (result[cycle.form] ?? 0) + 1;
+    return result;
+  }, {});
+  const forms = (Object.keys(POSTURE_LABELS) as PostureState[])
+    .filter(form => counts[form])
+    .map(form => ({ form, exact: counts[form]! * 100 / cycles.length, percent: Math.floor(counts[form]! * 100 / cycles.length) }));
+  // Allocate rounding remainders so the displayed percentages total 100%.
+  const remainderOrder = [...forms].sort((a, b) => (b.exact - b.percent) - (a.exact - a.percent));
+  const remainder = 100 - forms.reduce((sum, item) => sum + item.percent, 0);
+  for (let i = 0; i < remainder; i++) remainderOrder[i].percent++;
+  const aligned = forms.find(item => item.form === 'upright')?.percent ?? 0;
   return <View style={s.card}>
     <PressFeedback accessibilityRole="button" accessibilityLabel="last session summary"
       accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={s.summaryToggle}>
       <View style={s.detailText}>
         <Text style={s.title}>last session</Text>
-        <Text style={s.label}>{cycles.length} squats · {average.toFixed(1)} s average</Text>
+        <Text style={s.label}>{cycles.length} squats · {aligned}% good alignment</Text>
       </View>
       <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={colours.primary}/>
     </PressFeedback>
     {expanded && <>
-    <View style={s.heading}>
-      <Text style={s.subtitle}>your squats</Text>
-      <Text style={s.hint}>tap to review</Text>
-    </View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.reps}>
-      {cycles.map((cycle, index) => {
-        const tone = formStyle(cycle.form);
-        return <PressFeedback key={cycle.number} accessibilityRole="button"
-          accessibilityState={{ selected: rep.number === cycle.number }}
-          accessibilityLabel={`squat ${cycle.number}, ${POSTURE_LABELS[cycle.form]}, ${(cycle.durationMs / 1000).toFixed(1)} seconds`}
-          onPress={() => setSelected(index)}
-          style={[s.rep, { backgroundColor: tone.background, borderColor: rep.number === cycle.number ? tone.color : 'transparent' }]}>
-          <Ionicons name={tone.icon} size={20} color={tone.color}/>
-          <Text style={[s.repNumber, { color: tone.color }]}>{cycle.number}</Text>
-        </PressFeedback>;
-      })}
-    </ScrollView>
-    <View style={[s.detail, { backgroundColor: appearance.background }]}>
-      <View style={s.detailText}>
-        <Text style={s.subtitle}>squat {rep.number} · {(rep.durationMs / 1000).toFixed(1)} s</Text>
-        <Text style={[s.label, { color: appearance.color }]}>back form · {POSTURE_LABELS[rep.form]}</Text>
-      </View>
-      <Ionicons name={appearance.icon} size={24} color={appearance.color}/>
-    </View>
+      <Text style={s.label}>back form · % of squats</Text>
+      {forms.map(({ form, percent, exact }) => <View key={form} style={s.category}
+        accessible accessibilityLabel={`${POSTURE_LABELS[form]}, ${percent}% of squats`}>
+        <View style={s.row}>
+          <Text style={s.formLabel}>{POSTURE_LABELS[form]}</Text>
+          <Text style={[s.percentage, { color: FORM_COLORS[form] }]}>{percent}%</Text>
+        </View>
+        <View style={s.track}>
+          <View style={[s.fill, { width: `${exact}%`, backgroundColor: FORM_COLORS[form] }]}/>
+        </View>
+      </View>)}
     </>}
   </View>;
 }
@@ -62,12 +56,11 @@ const s = StyleSheet.create({
   title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 16, color: colours.primary },
   summaryToggle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 10 },
   label: { fontFamily: 'Agrandir-Regular', fontSize: 13, lineHeight: 19, color: colours.textSecondary },
-  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  subtitle: { fontFamily: 'Agrandir-Regular', fontSize: 15, color: colours.textPrimary },
-  hint: { fontFamily: 'Agrandir-Regular', fontSize: 12, color: colours.textSecondary },
-  reps: { gap: 8, paddingVertical: 2 },
-  rep: { minWidth: 56, minHeight: 68, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 4, padding: 8 },
-  repNumber: { fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  detail: { borderRadius: 16, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   detailText: { flex: 1, gap: 4 },
+  category: { gap: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  formLabel: { flex: 1, fontFamily: 'Agrandir-Regular', fontSize: 13, color: colours.textPrimary },
+  percentage: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  track: { height: 6, borderRadius: 3, backgroundColor: '#F0EDF6', overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 3 },
 });
