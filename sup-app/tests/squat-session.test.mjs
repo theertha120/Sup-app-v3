@@ -66,3 +66,15 @@ test('old standing-only calibration is not accepted as squat calibration',async(
  const s=setupImu({autoDesk:false,storage:fakeAsyncStorage({sup_squat_baseline_v1:JSON.stringify(base)})});
  await flush();s.rerender();assert.equal(s.ctx().squat.baseline,null);
 });
+test('backward form capture can bring the torso average near standing while lower sensor stays displaced',async()=>{
+ const s=await setup(false);
+ s.ctx().squat.captureStep(0);s.rerender();s.stream(3300);
+ s.stream(400,-12);s.ctx().squat.captureStep(1);s.rerender();s.stream(3300,-12);
+ s.stream(400,8,-16);s.ctx().squat.captureStep(3);s.rerender();s.stream(3300,8,-16);
+ assert.ok(s.ctx().squat.captures[3],s.ctx().squat.error);
+});
+test('backward form capture still rejects returning both sensors to standing',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(3);s.rerender();s.stream(3300);
+ assert.equal(s.ctx().squat.captures[3].capturedAt,capturedAt);
+ assert.match(s.ctx().squat.error,/return to your comfortable squat/);
+});

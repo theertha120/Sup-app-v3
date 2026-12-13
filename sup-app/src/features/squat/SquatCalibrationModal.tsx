@@ -126,7 +126,6 @@ export default function SquatCalibrationModal(props: Props) {
             {error && <Text accessibilityRole="alert" style={s.warning}>{error}</Text>}
             {capturing ? <View style={s.countdown}>
               <Text style={[s.count, { color: stepColor }]}>{countdown}</Text><Text style={s.hint}>{step.movementCapture ? 'keep moving through the squat and return to standing' : 'hold still…'}</Text>
-              <PressFeedback onPress={onClose}><Text style={s.link}>cancel and close</Text></PressFeedback>
             </View> : <>
               {saved && <>
                 <View style={s.savedBanner}>
