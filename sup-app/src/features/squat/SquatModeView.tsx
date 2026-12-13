@@ -33,6 +33,7 @@ export default function SquatModeView({ onStart }: {
       {!canStart && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
     </> : <PressFeedback style={styles.button} onPress={() => router.push('/sensor-setup')}><Text style={styles.buttonText}>calibrate s’quat in s’pot setup</Text></PressFeedback>}
     {!running && !!r?.cycles.length && <SquatSessionSummary cycles={r.cycles}/>}
+    {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
   </View>;
 }
 const styles = StyleSheet.create({ section: { alignSelf: 'stretch', gap: 14, marginBottom: 18 }, card: { padding: 18, borderRadius: 26, backgroundColor: 'white', borderWidth: 1, borderColor: '#E8E1F5', gap: 10 }, title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: colours.primary, textAlign: 'center' }, counter: { alignItems: 'center', gap: 0 }, count: { fontSize: 36, lineHeight: 38, fontWeight: '600', fontVariant: ['tabular-nums'], color: colours.primary, textAlign: 'center' }, text: { fontSize: 14, fontFamily: 'Agrandir-Regular', color: colours.textPrimary, lineHeight: 22, textAlign: 'center' }, note: { fontSize: 12, fontFamily: 'Agrandir-Regular', color: colours.textSecondary, lineHeight: 18, textAlign: 'center' }, button: { padding: 16, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' }, buttonText: { color: 'white', fontFamily: 'Agrandir-Regular', fontSize: 16 } });

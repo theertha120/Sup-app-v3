@@ -641,7 +641,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     strollWatchdogArmAtRef.current = 0;
   };
   const [activeMode, setActiveModeState] = useState<TrackingMode | null>(null);
-  const squat = useSquatTracking(activeMode === "squat");
+  const squat = useSquatTracking(activeMode === "squat", userId);
   const { onPacket: onSquatPacket, interrupt: interruptSquat } = squat;
   // Mirror for the packet handler, whose closure is captured once at mount.
   const activeModeRef = useRef<TrackingMode | null>(null);

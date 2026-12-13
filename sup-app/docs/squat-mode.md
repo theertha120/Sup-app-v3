@@ -10,7 +10,7 @@ This first version adds a third mode in the second tab and an independent guided
 4. Review live degrees during capture and saved degrees/dates afterward. Tap numbered steps to revisit or redo them. Changing standing or squat reference invalidates dependent steps in the draft; the last complete saved calibration remains usable until the replacement is complete.
 5. In the second tab choose s’quat and tap start. Counting follows the figure’s down-and-up movement automatically; there is no separate standing setup.
 6. Lower slowly, reverse direction, and return to standing. Test five cycles, shallow movements, forward bends, and sit-to-stands separately. Record which movements are counted.
-7. End s’quat to see the count and the latest ten cycle summaries. Starting another s’quat session clears that summary; restarting the app also clears it. Calibration is saved locally.
+7. End s’quat to see the count and a compact back-form percentage summary. Completed reps are saved locally after each rep, so reopening the app restores the latest recorded session without resuming tracking. Starting another session resets the live count; its first completed rep replaces the saved summary. Calibration is saved separately.
 
 Keep the app in the foreground. Backgrounding, disconnection, or a packet gap discards the incomplete attempt. After reconnecting, make a fresh down-and-up movement; an interrupted movement does not count. This prototype does not write squat sessions to Supabase, award XP, or run a background Live Activity.
 
@@ -24,6 +24,8 @@ Keep the app in the foreground. Backgrounding, disconnection, or a packet gap di
 - No gyroscope or acceleration data is used yet. Use labelled recordings to tune the model before presenting counts as validated squat reps.
 
 ## Validation
+
+The last recorded session is stored per account (or guest) under `sup_squat_last_session_v1:<userId>`. Only completed reps are restored; an interrupted partial rep is discarded.
 
 Calibration is stored under `sup_squat_baseline_v2`, including every step’s angles and capture timestamp. The previous standing-only v1 calibration is not accepted; complete the new flow once. The movement step must contain one completed cycle anywhere in the recording; moving again afterward does not invalidate it. Calibration and session counting use the same movement detector.
 

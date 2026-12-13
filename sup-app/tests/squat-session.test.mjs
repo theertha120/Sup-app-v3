@@ -126,3 +126,44 @@ test('session counts figure down-and-up movements despite a shifted standing pos
  assert.equal(s.ctx().squat.baseline.neutral.topRoll,0);
  assert.equal(JSON.parse(s.storage.store.get('sup_squat_baseline_v2')).neutral.topRoll,0);
 });
+const sessionKey='sup_squat_last_session_v1:user-1';
+test('completed reps survive reopening even without ending the session, while partial reps do not',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();s.cycle();
+ s.stream(1000,-30);await flush();s.rerender();
+ const saved=JSON.parse(s.storage.store.get(sessionKey));
+ assert.equal(saved.cycles.length,2);
+ const reopened=setupImu({autoDesk:false,storage:s.storage});await flush();reopened.rerender();
+ assert.equal(reopened.ctx().activeMode,null);
+ assert.deepEqual(reopened.ctx().squat.reading.cycles,saved.cycles);
+ assert.equal(reopened.ctx().squat.reading.progress,0);
+});
+test('a new session replaces the saved count after its first rep, not on every sensor packet',async()=>{
+ const s=await setup();let writes=0;
+ const original=s.storage.default.setItem;
+ s.storage.setItem=s.storage.default.setItem=async(key,value)=>{if(key===sessionKey)writes++;return original(key,value);};
+ s.ctx().startMode('squat');s.rerender();s.cycle();s.cycle();await flush();
+ assert.equal(writes,2);
+ s.ctx().endMode();s.rerender();s.ctx().startMode('squat');s.rerender();s.stream(1000);await flush();
+ assert.equal(JSON.parse(s.storage.store.get(sessionKey)).cycles.length,2);
+ s.cycle();await flush();
+ assert.equal(JSON.parse(s.storage.store.get(sessionKey)).cycles.length,1);
+});
+test('invalid saved summaries are ignored and another account cannot load them',async()=>{
+ const saved={version:1,cycles:[{number:1,durationMs:1000,form:'upright'}]};
+ const storage=fakeAsyncStorage({[sessionKey]:JSON.stringify(saved)});
+ const other=setupImu({autoDesk:false,userId:'user-2',storage});await flush();other.rerender();
+ assert.equal(other.ctx().squat.reading,null);
+ storage.store.set(sessionKey,JSON.stringify({version:1,cycles:[{number:1,durationMs:1000,form:'unknown'}]}));
+ const invalid=setupImu({autoDesk:false,storage});await flush();invalid.rerender();
+ assert.equal(invalid.ctx().squat.reading,null);
+});
+test('a slow summary load cannot overwrite a newly started session',async()=>{
+ const storage=fakeAsyncStorage({sup_squat_baseline_v2:JSON.stringify(base)});
+ const original=storage.default.getItem;let resolveSaved;
+ storage.getItem=storage.default.getItem=key=>key===sessionKey?new Promise(resolve=>{resolveSaved=resolve;}):original(key);
+ const s=setupImu({autoDesk:false,storage});await flush();s.rerender();
+ s.connected('top');s.connected('bottom');s.rerender();s.stream(500);
+ s.ctx().startMode('squat');s.rerender();s.stream(500);
+ resolveSaved(JSON.stringify({version:1,cycles:[{number:1,durationMs:1000,form:'upright'}]}));
+ await flush();s.rerender();assert.equal(s.ctx().squat.reading.cycles.length,0);
+});

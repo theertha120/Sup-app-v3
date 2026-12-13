@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ParsedIMU } from '../../lib/imuParser';
+import { POSTURE_LABELS, type ParsedIMU } from '../../lib/imuParser';
 import { createSquatTracker, type SquatReading } from './squatTracker';
 import {
   SQUAT_CAPTURE_MS, emptySquatCaptures, readAngles, meanSquatAngles, stableSquatHold,
@@ -11,7 +11,8 @@ export { SQUAT_STEPS } from './squatCalibrationModel';
 // Old standing-only calibrations do not qualify as squat calibration.
 const STORAGE_KEY = 'sup_squat_baseline_v2';
 
-export function useSquatTracking(active: boolean) {
+export function useSquatTracking(active: boolean, userId: string | null = null) {
+  const sessionKey = `sup_squat_last_session_v1:${userId ?? 'guest'}`;
   const [baseline, setBaseline] = useState<SquatBaseline | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [step, setStep] = useState(0);
@@ -20,9 +21,12 @@ export function useSquatTracking(active: boolean) {
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState<SquatReading | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const sessionRevision = useRef(0);
+  const savedCycles = useRef(0);
   const [available, setAvailable] = useState(false);
   const tracker = useRef<ReturnType<typeof createSquatTracker> | null>(null);
-  const refs = useRef({ active, captures }); refs.current = { active, captures };
+  const refs = useRef({ active, captures, sessionKey }); refs.current = { active, captures, sessionKey };
   const packets = useRef<{ top: ParsedIMU | null; bottom: ParsedIMU | null; topAt: number; bottomAt: number }>({ top:null,bottom:null,topAt:0,bottomAt:0 });
   const capture = useRef<{ index: number; start: number; samples: SquatSample[] } | null>(null);
   const lastEval = useRef(0);
@@ -40,14 +44,34 @@ export function useSquatTracking(active: boolean) {
       .finally(() => { if (alive.current) setLoaded(true); });
     return () => { alive.current = false; };
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const revision = sessionRevision.current;
+    setReading(null); setSessionError(null);
+    AsyncStorage.getItem(sessionKey).then(raw => {
+      if (cancelled || !raw || refs.current.active || sessionRevision.current !== revision) return;
+      const saved = JSON.parse(raw);
+      if (saved?.version !== 1 || !Array.isArray(saved.cycles) || !saved.cycles.length
+        || !saved.cycles.every((cycle: { number: number; durationMs: number; form: string }, index: number) =>
+          cycle && cycle.number === index + 1 && Number.isFinite(cycle.durationMs) && cycle.durationMs > 0
+          && Object.prototype.hasOwnProperty.call(POSTURE_LABELS, cycle.form))) return;
+      setReading({ phase: 'standing', excursion: 0, progress: 0, form: 'upright', ready: false, cycles: saved.cycles });
+    }).catch(() => {
+      if (!cancelled) setSessionError('could not load your last squat session.');
+    });
+    return () => { cancelled = true; };
+  }, [sessionKey]);
   const cancelCapture = useCallback(() => {
     capture.current = null; setCapturing(false); setCountdown(0); setError(null);
   }, []);
   useEffect(() => {
     tracker.current?.interrupt();
     if (active) cancelCapture();
-    if (active && baseline) { tracker.current = createSquatTracker(baseline); setReading(null); }
-  }, [active, baseline, cancelCapture]);
+    if (active && baseline) {
+      sessionRevision.current++; savedCycles.current = 0;
+      tracker.current = createSquatTracker(baseline); setReading(null); setSessionError(null);
+    }
+  }, [active, baseline, cancelCapture, sessionKey]);
   const interrupt = useCallback(() => {
     packets.current = { top:null,bottom:null,topAt:0,bottomAt:0 };
     tracker.current?.interrupt(); setAvailable(false);
@@ -129,7 +153,19 @@ export function useSquatTracking(active: boolean) {
       }
       return;
     }
-    if (refs.current.active && tracker.current) setReading(tracker.current.update(top,bottom,now));
+    if (refs.current.active && tracker.current) {
+      const next = tracker.current.update(top,bottom,now);
+      setReading(next);
+      // Save completed reps immediately, not only when the user taps End.
+      if (next.cycles.length > savedCycles.current) {
+        savedCycles.current = next.cycles.length;
+        const key = refs.current.sessionKey;
+        const payload = JSON.stringify({ version: 1, savedAt: new Date(now).toISOString(), cycles: next.cycles });
+        saveChain.current = saveChain.current.then(() => AsyncStorage.setItem(key, payload))
+          .then(() => { if (alive.current && refs.current.sessionKey === key) setSessionError(null); })
+          .catch(() => { if (alive.current && refs.current.sessionKey === key) setSessionError('could not save this squat session on your phone.'); });
+      }
+    }
   }, [interrupt]);
   const captureStep = useCallback((index = step) => {
     if (!loaded || !available || refs.current.active || capture.current || index < 0 || index > 6) return;
@@ -146,7 +182,7 @@ export function useSquatTracking(active: boolean) {
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
-  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,
+  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,
     captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
 }
