@@ -2,16 +2,17 @@ import React from "react";
 import { View, Text, StyleSheet, StyleProp, ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import PressFeedback from "./PressFeedback";
+import SquatIcon from "./SquatIcon";
 import { colours } from "../../../theme/colours";
 
 // s'it (desk), s'troll (walk), and s'quat (squat) — used by the desk screen and the s'pot setup calibration card.
 import type { TrackingMode } from "../../contexts/IMUContext";
 export type { TrackingMode };
 
-const MODE_TABS: { key: TrackingMode; label: string; icon: string }[] = [
+const MODE_TABS: { key: TrackingMode; label: string; icon?: string }[] = [
   { key: "desk", label: "s'it", icon: "desktop-outline" },
   { key: "walk", label: "s'troll", icon: "walk-outline" },
-  { key: "squat", label: "s'quat", icon: "fitness-outline" },
+  { key: "squat", label: "s'quat" },
 ];
 
 interface Props {
@@ -34,7 +35,9 @@ export default function ModeTabs({ mode, onChange, style }: Props) {
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
           >
-            <Ionicons name={icon as any} size={16} color={active ? "#fff" : colours.primary} />
+            {key === "squat"
+              ? <SquatIcon size={16} color={active ? "#fff" : colours.primary} />
+              : <Ionicons name={icon as any} size={16} color={active ? "#fff" : colours.primary} />}
             <Text style={[styles.label, active && styles.labelActive]}>{label}</Text>
           </PressFeedback>
         );
