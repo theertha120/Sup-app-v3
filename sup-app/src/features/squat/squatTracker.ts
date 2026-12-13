@@ -1,4 +1,4 @@
-import { classifySpinePosture, type ClinicalBaseline, type ParsedIMU, type PostureState } from '../../lib/imuParser';
+import { classifySpinePosture, type ClinicalBaseline, type NeutralOffset, type ParsedIMU, type PostureState } from '../../lib/imuParser';
 
 export type SquatPhase = 'standing' | 'descending' | 'bottom' | 'ascending';
 export const PHASE_LABELS: Record<SquatPhase, string> = {
@@ -15,7 +15,7 @@ const CONFIRM_MS = 250, MAX_GAP_MS = 1000;
 export const angleDelta = (angle: number, zero: number) => ((angle - zero + 540) % 360) - 180;
 
 /** Provisional torso-motion cycles, not a measure of knee angle or squat depth. */
-export function createSquatTracker(baseline: ClinicalBaseline) {
+export function createSquatTracker(baseline: ClinicalBaseline & { formNeutral?: NeutralOffset; squatExcursion?: number; movementSign?: 1 | -1 }) {
   let phase: SquatPhase = 'standing';
   let cycles: SquatCycle[] = [];
   let lastAt: number | null = null, filtered: number | null = null;
@@ -38,10 +38,23 @@ export function createSquatTracker(baseline: ClinicalBaseline) {
     const raw = (tr + br) / 2;
     filtered = filtered === null ? raw : filtered + (1 - Math.exp(-elapsed / 120)) * (raw - filtered);
     const distance = Math.abs(filtered);
+    const displayRange = Math.max(MOVE_DEG, baseline.squatExcursion ?? 45);
+    const progress = Math.min(1, Math.max(0, baseline.movementSign ? filtered * baseline.movementSign : distance) / displayRange);
+    // Blend between measured standing and comfortable-squat back references.
+    // This prevents the normal change in back orientation from becoming a form fault.
+    const formZero = { ...baseline.neutral };
+    if (baseline.formNeutral) {
+      const formRange = Math.abs((angleDelta(baseline.formNeutral.topRoll, baseline.neutral.topRoll)
+        + angleDelta(baseline.formNeutral.bottomRoll, baseline.neutral.bottomRoll)) / 2);
+      const formProgress = Math.min(1, Math.max(0, baseline.movementSign ? filtered * baseline.movementSign : distance) / Math.max(MOVE_DEG, formRange));
+      for (const key of Object.keys(formZero) as (keyof NeutralOffset)[]) {
+        formZero[key] += formProgress * angleDelta(baseline.formNeutral[key], baseline.neutral[key]);
+      }
+    }
     const adjusted = (imu: ParsedIMU, roll: number, pitch: number): ParsedIMU => ({ ...imu, angle: { ...imu.angle, roll, pitch } });
     const form = classifySpinePosture(
-      adjusted(top, tr, angleDelta(top.angle.pitch, baseline.neutral.topPitch)),
-      adjusted(bottom, br, angleDelta(bottom.angle.pitch, baseline.neutral.bottomPitch)),
+      adjusted(top, angleDelta(top.angle.roll, formZero.topRoll), angleDelta(top.angle.pitch, formZero.topPitch)),
+      adjusted(bottom, angleDelta(bottom.angle.roll, formZero.bottomRoll), angleDelta(bottom.angle.pitch, formZero.bottomPitch)),
       { ...baseline, neutral: { topRoll: 0, bottomRoll: 0, topPitch: 0, bottomPitch: 0 } }, previousForm,
     ).state;
     previousForm = form;
@@ -51,10 +64,10 @@ export function createSquatTracker(baseline: ClinicalBaseline) {
         if (now - stillSince >= CONFIRM_MS) armed = true;
       } else stillSince = null;
     } else if (phase === 'standing') {
-      if (distance >= MOVE_DEG) {
+      if ((baseline.movementSign ? filtered * baseline.movementSign : distance) >= MOVE_DEG) {
         candidateSince ??= now;
         if (now - candidateSince >= CONFIRM_MS) {
-          phase = 'descending'; direction = Math.sign(filtered) || 1;
+          phase = 'descending'; direction = baseline.movementSign ?? (Math.sign(filtered) || 1);
           startAt = candidateSince; peak = distance; formMs = {}; candidateSince = null;
         }
       } else candidateSince = null;
@@ -83,7 +96,7 @@ export function createSquatTracker(baseline: ClinicalBaseline) {
         } else candidateSince = null;
       }
     }
-    return { phase, excursion: filtered ?? 0, progress: Math.min(1, distance / 45), cycles, form, ready: armed };
+    return { phase, excursion: filtered ?? 0, progress, cycles, form, ready: armed };
   }
   return { update, interrupt };
 }

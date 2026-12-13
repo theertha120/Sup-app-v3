@@ -16,3 +16,18 @@ test('noise and a held position do not count',()=>{const s=setup();s.hold(0);for
 test('interruption discards a partial cycle but preserves completed cycles',()=>{const s=setup();s.cycle(30);s.hold(-30);s.tracker.interrupt();assert.equal(s.hold(0).cycles.length,1);assert.equal(s.cycle(30).cycles.length,2);});
 test('starting bent requires returning to standing before counting',()=>{const s=setup();s.hold(-30);assert.equal(s.hold(0).cycles.length,0);assert.equal(s.cycle(30).cycles.length,1);});
 test('angle differences wrap at 180 degrees',()=>{assert.equal(angleDelta(179,-179),-2);assert.equal(angleDelta(-179,179),2);});
+test('calibrated squat reference drives illustration without imposing its depth on counting',()=>{
+ const custom={...baseline,formNeutral:{topRoll:-146,bottomRoll:-146,topPitch:0,bottomPitch:0},squatExcursion:60,movementSign:-1};
+ const detector=createSquatTracker(custom);let time=0,result;
+ const hold=(angle,n=12)=>{for(let i=0;i<n;i++)result=detector.update(imu(-106+angle),imu(-106+angle),time+=100);};
+ hold(0);hold(-12);hold(0,20);assert.equal(result.cycles.length,1,'a shallow movement still counts');
+ hold(30);hold(0);assert.equal(result.cycles.length,1,'opposite-direction movement is not a calibrated squat');
+ hold(-30,30);assert.ok(Math.abs(result.progress-0.5)<0.01);
+});
+test('comfortable squat back shape becomes the form reference at that position',()=>{
+ const detector=createSquatTracker({...baseline,formNeutral:{topRoll:-166,bottomRoll:-146,topPitch:0,bottomPitch:0},squatExcursion:70,movementSign:-1});
+ let time=0,result;
+ for(let i=0;i<20;i++)result=detector.update(imu(-106),imu(-106),time+=100);
+ for(let i=0;i<30;i++)result=detector.update(imu(-166),imu(-146),time+=100);
+ assert.equal(result.form,'upright');
+});

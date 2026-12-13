@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeAsyncStorage, flush, imuPacket } from './helpers/harness.mjs';
 import { setupImu } from './helpers/imuProvider.mjs';
-const base={neutral:{topRoll:0,bottomRoll:0,topPitch:0,bottomPitch:0},maxForwardDeg:20,maxBackwardDeg:10,maxRightDeg:12,maxLeftDeg:12,sagittalSign:-1,lateralSign:1,capturedAt:'2026-12-13T00:00:00Z'};
+const capturedAt='2026-12-13T00:00:00Z';
+const positions=[[0,0,0,0],[-40,-40,0,0],[-60,-40,0,0],[-30,-40,0,0],[-40,-40,12,0],[-40,-40,-12,0]];
+const captures=positions.map(([topRoll,bottomRoll,topPitch,bottomPitch])=>({angles:{topRoll,bottomRoll,topPitch,bottomPitch},capturedAt}));
+captures.push({angles:{topRoll:0,bottomRoll:0,topPitch:0,bottomPitch:0},capturedAt,excursion:-40,cycles:1});
+const base={neutral:captures[0].angles,formNeutral:captures[1].angles,squatExcursion:40,movementSign:-1,captures,maxForwardDeg:20,maxBackwardDeg:10,maxRightDeg:12,maxLeftDeg:12,sagittalSign:-1,lateralSign:1,capturedAt};
 async function setup(calibrated=true){
- const s=setupImu({autoDesk:false,storage:fakeAsyncStorage(calibrated?{sup_squat_baseline_v1:JSON.stringify(base)}:{})});
+ const s=setupImu({autoDesk:false,storage:fakeAsyncStorage(calibrated?{sup_squat_baseline_v2:JSON.stringify(base)}:{})});
  await flush();s.rerender();s.connected('top');s.connected('bottom');s.rerender();
  const stream=(ms,topRoll=0,bottomRoll=topRoll,topPitch=0,bottomPitch=0)=>{
   for(let t=0;t<ms;t+=100){s.onData('top',imuPacket({roll:topRoll,pitch:topPitch}));s.onData('bottom',imuPacket({roll:bottomRoll,pitch:bottomPitch}));s.clock.advance(100);s.rerender();}
@@ -25,12 +29,40 @@ test('disconnect and stale packets cannot complete an interrupted cycle',async()
  s.connected('bottom');s.rerender();s.stream(1000);assert.equal(s.ctx().squat.reading.cycles.length,0);
  s.cycle();assert.equal(s.ctx().squat.reading.cycles.length,1);
 });
-test('requires calibration before starting, captures five independent standing positions',async()=>{
- const s=await setup(false);s.ctx().startMode('squat');s.rerender();assert.equal(s.ctx().activeMode,null);
- for(const args of [[0,0,0,0],[-20,0,0,0],[10,0,0,0],[0,0,12,0],[0,0,-12,0]]){
-  s.stream(400,...args);s.ctx().squat.captureStep();s.rerender();s.stream(2800,...args);
+async function captureHolds(s) {
+ for(const [index,args] of positions.entries()) {
+  s.stream(400,...args);s.ctx().squat.captureStep(index);s.rerender();s.stream(3300,...args);
  }
- await flush();s.rerender();assert.ok(s.ctx().squat.baseline);assert.equal(s.ctx().squat.baseline.sagittalSign,-1);
+}
+async function captureMovement(s) {
+ s.stream(600);s.ctx().squat.captureStep(6);s.rerender();s.cycle();s.stream(6500);await flush();s.rerender();
+}
+test('requires actual squat holds and a complete down-up capture before saving',async()=>{
+ const s=await setup(false);s.ctx().startMode('squat');s.rerender();assert.equal(s.ctx().activeMode,null);
+ await captureHolds(s);assert.equal(s.ctx().squat.baseline,null);assert.equal(s.ctx().squat.captures.filter(Boolean).length,6);
+ await captureMovement(s);assert.ok(s.ctx().squat.baseline);assert.equal(s.ctx().squat.baseline.sagittalSign,-1);
+ assert.equal(s.ctx().squat.baseline.movementSign,-1);assert.equal(s.ctx().squat.captures.length,7);
  assert.equal(s.ctx().clinicalBaseline,null);assert.equal(s.ctx().walkBaseline,null);
+ assert.equal(JSON.parse(s.storage.store.get('sup_squat_baseline_v2')).captures.length,7);
  s.ctx().startMode('squat');s.rerender();assert.equal(s.ctx().activeMode,'squat');
+});
+test('review selection preserves saved angles and dates, cancel leaves previous calibration intact',async()=>{
+ const s=await setup();s.ctx().squat.selectStep(4);s.rerender();
+ assert.equal(s.ctx().squat.step,4);assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);
+ s.ctx().squat.captureStep(4);s.rerender();s.stream(400,-40,-40,12);s.ctx().squat.cancelCapture();s.rerender();s.stream(3500);
+ assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);assert.equal(s.ctx().squat.baseline.capturedAt,capturedAt);
+});
+test('recapturing squat zero invalidates dependent steps without replacing last complete baseline',async()=>{
+ const s=await setup();s.stream(500,-35);s.ctx().squat.captureStep(1);s.rerender();s.stream(3300,-35);
+ assert.equal(s.ctx().squat.captures.filter(Boolean).length,2);assert.equal(s.ctx().squat.complete,false);
+ assert.equal(s.ctx().squat.baseline.capturedAt,capturedAt);
+});
+test('standing still cannot pass the movement step; missing prerequisites cannot start capture',async()=>{
+ const s=await setup(false);s.ctx().squat.captureStep(4);s.rerender();assert.equal(s.ctx().squat.capturing,false);assert.match(s.ctx().squat.error,/standing reference/);
+ await captureHolds(s);s.stream(500);s.ctx().squat.captureStep(6);s.rerender();s.stream(12500);
+ assert.equal(s.ctx().squat.baseline,null);assert.equal(s.ctx().squat.captures[6],null);assert.match(s.ctx().squat.error,/down-and-up/);
+});
+test('old standing-only calibration is not accepted as squat calibration',async()=>{
+ const s=setupImu({autoDesk:false,storage:fakeAsyncStorage({sup_squat_baseline_v1:JSON.stringify(base)})});
+ await flush();s.rerender();assert.equal(s.ctx().squat.baseline,null);
 });
