@@ -67,7 +67,10 @@ export function useSquatTracking(active: boolean) {
     if (!foreground) { interrupt(); return; }
     const now = Date.now(), p = packets.current;
     p[slot] = data; p[slot === 'top' ? 'topAt' : 'bottomAt'] = now;
-    if (!p.top || !p.bottom || now - Math.min(p.topAt,p.bottomAt) > 750 || now - lastEval.current < 80) return;
+    // Wait for both sensors to advance: combining a new top reading with the
+    // previous bottom reading can create a false starting level for a cycle.
+    if (!p.top || !p.bottom || Math.min(p.topAt,p.bottomAt) <= lastEval.current
+      || now - Math.min(p.topAt,p.bottomAt) > 750 || now - lastEval.current < 80) return;
     lastEval.current = now; setAvailable(true);
     const top = p.top, bottom = p.bottom, c = capture.current;
     if (c) {
@@ -83,9 +86,7 @@ export function useSquatTracking(active: boolean) {
       if (c.index === 6) {
         const temporaryBaseline = buildSquatBaseline(records);
         if (!temporaryBaseline) { setError('complete the reference and form steps first.'); return; }
-        // Calibration allows a less exact return to the saved standing pose.
-        // Session counting keeps its normal noise bands and timing.
-        const detector = createSquatTracker(temporaryBaseline, { returnDeg: 5, confirmMs: 150 });
+        const detector = createSquatTracker(temporaryBaseline);
         let result: SquatReading | null = null;
         let peak = 0;
         for (const sample of c.samples) {
@@ -145,14 +146,7 @@ export function useSquatTracking(active: boolean) {
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
-  const setStandingPosition = useCallback(() => {
-    const p = packets.current;
-    if (!refs.current.active || !tracker.current || !p.top || !p.bottom
-      || Date.now() - Math.min(p.topAt, p.bottomAt) > 750) return;
-    tracker.current.setStandingPosition(p.top, p.bottom);
-    setReading(tracker.current.update(p.top, p.bottom, Date.now()));
-  }, []);
   return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,
-    captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,setStandingPosition }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,setStandingPosition]);
+    captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt }),
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
 }

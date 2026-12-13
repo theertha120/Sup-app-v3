@@ -17,15 +17,12 @@ export default function SquatModeView({ onStart }: {
     const canStart = bothConnected && squat.available && !!squat.baseline && squat.loaded;
     return <View style={styles.section}>
     <View style={styles.card}>
-      {running && <Text style={styles.title}>{!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]}</Text>}
+      {running && <Text style={styles.title}>{!live ? 'waiting for live readings' : r ? PHASE_LABELS[r.phase] : 'ready'}</Text>}
       <SquatFigure height={240} progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
       <View style={styles.counter}>
         <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
         <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
       </View>
-      {live && !r?.ready && <PressFeedback style={styles.button} onPress={squat.setStandingPosition}>
-        <Text style={styles.buttonText}>set standing position</Text>
-      </PressFeedback>}
       {live && r && <Text style={styles.text}>back form · {POSTURE_LABELS[r.form]}</Text>}
     </View>
     {running ? <>

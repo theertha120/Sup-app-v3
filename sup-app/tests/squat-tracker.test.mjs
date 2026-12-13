@@ -14,7 +14,7 @@ test('counts five complete movement cycles with all phases',()=>{const s=setup()
 test('does not impose a depth requirement',()=>{const s=setup();assert.equal(s.cycle(12).cycles.length,1);});
 test('noise and a held position do not count',()=>{const s=setup();s.hold(0);for(let i=0;i<30;i++)s.hold(i%2?2:-2,1);s.hold(-35,30);assert.equal(s.hold(-35).cycles.length,0);});
 test('interruption discards a partial cycle but preserves completed cycles',()=>{const s=setup();s.cycle(30);s.hold(-30);s.tracker.interrupt();assert.equal(s.hold(0).cycles.length,1);assert.equal(s.cycle(30).cycles.length,2);});
-test('starting bent requires returning to standing before counting',()=>{const s=setup();s.hold(-30);assert.equal(s.hold(0).cycles.length,0);assert.equal(s.cycle(30).cycles.length,1);});
+test('starting bent and only rising does not count a rep',()=>{const s=setup();s.hold(-30);assert.equal(s.hold(0).cycles.length,0);assert.equal(s.cycle(30).cycles.length,1);});
 test('angle differences wrap at 180 degrees',()=>{assert.equal(angleDelta(179,-179),-2);assert.equal(angleDelta(-179,179),2);});
 test('calibrated squat reference drives illustration without imposing its depth on counting',()=>{
  const custom={...baseline,formNeutral:{topRoll:-146,bottomRoll:-146,topPitch:0,bottomPitch:0},squatExcursion:60,movementSign:-1};
@@ -30,4 +30,22 @@ test('comfortable squat back shape becomes the form reference at that position',
  for(let i=0;i<20;i++)result=detector.update(imu(-106),imu(-106),time+=100);
  for(let i=0;i<30;i++)result=detector.update(imu(-166),imu(-146),time+=100);
  assert.equal(result.form,'upright');
+});
+
+test('figure movement counts without reaching the saved standing zero or holding a setup pose',()=>{
+ const detector=createSquatTracker({...baseline,movementSign:-1,squatExcursion:40});
+ let time=0,result;
+ const sample=(d)=>{result=detector.update(imu(-106+d),imu(-106+d),time+=100);};
+ sample(-15);
+ for(let d=-15;d>=-50;d--)sample(d);
+ for(let d=-50;d<=-15;d++)sample(d);
+ for(let i=0;i<8;i++)sample(-15);
+ assert.equal(result.cycles.length,1);
+ for(let i=0;i<30;i++)sample(-15);
+ assert.equal(result.cycles.length,1,'holding upright does not double count');
+});
+test('reversing a little at the bottom does not count a complete return',()=>{
+ const s=setup();s.hold(0);s.hold(-40);s.hold(-30,20);
+ assert.equal(s.hold(-30).cycles.length,0);
+ assert.equal(s.hold(0,20).cycles.length,1);
 });

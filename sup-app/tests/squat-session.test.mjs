@@ -112,20 +112,17 @@ test('other form captures retain the comfortable squat check',async()=>{
  assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);
  assert.match(s.ctx().squat.error,/return to your comfortable squat/);
 });
-test('session standing reset unblocks counting with a shifted standing pose without changing calibration',async()=>{
- const s=await setup();s.ctx().startMode('squat');s.rerender();s.stream(1200,15);
- assert.equal(s.ctx().squat.reading.ready,false);
- s.ctx().squat.setStandingPosition();s.rerender();s.stream(600,15);
+test('session counts figure down-and-up movements despite a shifted standing pose, without setup',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.stream(400,-15);
  assert.equal(s.ctx().squat.reading.ready,true);
- for(let d=15;d>=-25;d-=2)s.stream(100,d);
- s.stream(600,-25);
- for(let d=-25;d<=15;d+=2)s.stream(100,d);
- s.stream(800,15);
- assert.equal(s.ctx().squat.reading.cycles.length,1);
+ assert.equal(s.ctx().squat.setStandingPosition,undefined);
+ for(let rep=1;rep<=3;rep++) {
+  for(let d=-15;d>=-55;d-=2)s.stream(100,d);
+  s.stream(300,-55);
+  for(let d=-55;d<=-15;d+=2)s.stream(100,d);
+  s.stream(500,-15);
+  assert.equal(s.ctx().squat.reading.cycles.length,rep);
+ }
  assert.equal(s.ctx().squat.baseline.neutral.topRoll,0);
  assert.equal(JSON.parse(s.storage.store.get('sup_squat_baseline_v2')).neutral.topRoll,0);
- s.ctx().squat.setStandingPosition();s.rerender();s.stream(600,15);
- assert.equal(s.ctx().squat.reading.cycles.length,1);
- s.dropped('bottom');s.rerender();s.ctx().squat.setStandingPosition();s.rerender();
- assert.equal(s.ctx().squat.available,false);
 });
