@@ -20,22 +20,19 @@ export default function SquatModeView({ onStart }: {
       <Text style={styles.title}>{running ? (!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]) : 's’quat'}</Text>
       <SquatFigure progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
       <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
-      <Text style={styles.text}>{running ? 'movement cycles' : 'last session cycles'}</Text>
+      <Text style={styles.text}>{!running && r ? 'squats · last session' : 'squats'}</Text>
       {live && r && <Text style={styles.text}>back form · {POSTURE_LABELS[r.form]}</Text>}
-      <Text style={styles.note}>experimental · depth isn’t judged yet. bends and sit-to-stands may also count.</Text>
     </View>
     {running ? <>
-      <Text style={styles.text}>keep the app open while tracking. after an interruption, stand tall before continuing.</Text>
       <PressFeedback style={styles.button} onPress={endMode}><Text style={styles.buttonText}>end s’quat</Text></PressFeedback>
     </> : squat.baseline ? <>
       <PressFeedback style={[styles.button, !canStart && { opacity: 0.4 }]} disabled={!canStart} onPress={onStart}><Text style={styles.buttonText}>{activeMode ? 'switch to s’quat' : 'start s’quat'}</Text></PressFeedback>
       {!canStart && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
     </> : <PressFeedback style={styles.button} onPress={() => router.push('/sensor-setup')}><Text style={styles.buttonText}>calibrate s’quat in s’pot setup</Text></PressFeedback>}
-    {!!r?.cycles.length && <View style={styles.card}>
-      <Text style={styles.title}>{running ? 'completed cycles' : 'session summary'}</Text>
-      <Text style={styles.note}>back-form labels use the existing posture rules. this summary stays until your next s’quat session or app restart.</Text>
+    {!running && !!r?.cycles.length && <View style={styles.card}>
+      <Text style={styles.title}>session summary</Text>
       {r.cycles.slice(-10).map(c => <Text key={c.number} style={styles.text}>#{c.number} · {(c.durationMs / 1000).toFixed(1)}s · {POSTURE_LABELS[c.form]}</Text>)}
-      {r.cycles.length > 10 && <Text style={styles.note}>showing the latest 10 cycles</Text>}
+      {r.cycles.length > 10 && <Text style={styles.note}>latest 10 squats</Text>}
     </View>}
   </View>;
 }
