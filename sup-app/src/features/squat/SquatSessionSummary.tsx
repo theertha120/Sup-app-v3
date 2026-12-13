@@ -14,23 +14,21 @@ function formStyle(form: PostureState) {
 
 export default function SquatSessionSummary({ cycles }: { cycles: SquatCycle[] }) {
   const [selected, setSelected] = useState(0);
+  const [expanded, setExpanded] = useState(false);
   if (!cycles.length) return null;
   const rep = cycles[selected] ?? cycles[0];
   const appearance = formStyle(rep.form);
   const average = cycles.reduce((sum, cycle) => sum + cycle.durationMs, 0) / cycles.length / 1000;
   return <View style={s.card}>
-    <Text style={s.title}>last session</Text>
-    <View style={s.metrics}>
-      <View style={s.metric}>
-        <Text style={s.value}>{cycles.length}</Text>
-        <Text style={s.label}>squats</Text>
+    <PressFeedback accessibilityRole="button" accessibilityLabel="last session summary"
+      accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={s.summaryToggle}>
+      <View style={s.detailText}>
+        <Text style={s.title}>last session</Text>
+        <Text style={s.label}>{cycles.length} squats · {average.toFixed(1)} s average</Text>
       </View>
-      <View style={s.divider}/>
-      <View style={s.metric}>
-        <Text style={s.value}>{average.toFixed(1)}<Text style={s.unit}> s</Text></Text>
-        <Text style={s.label}>average per squat</Text>
-      </View>
-    </View>
+      <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={colours.primary}/>
+    </PressFeedback>
+    {expanded && <>
     <View style={s.heading}>
       <Text style={s.subtitle}>your squats</Text>
       <Text style={s.hint}>tap to review</Text>
@@ -55,18 +53,15 @@ export default function SquatSessionSummary({ cycles }: { cycles: SquatCycle[] }
       </View>
       <Ionicons name={appearance.icon} size={24} color={appearance.color}/>
     </View>
+    </>}
   </View>;
 }
 
 const s = StyleSheet.create({
-  card: { padding: 20, borderRadius: 26, backgroundColor: 'white', borderWidth: 1, borderColor: colours.border, gap: 18 },
-  title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 20, color: colours.textPrimary },
-  metrics: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F5F2FF', borderRadius: 20, paddingVertical: 18 },
-  metric: { flex: 1, alignItems: 'center', gap: 4, paddingHorizontal: 6 },
-  value: { fontSize: 36, fontWeight: '600', fontVariant: ['tabular-nums'], color: '#6851B2' },
-  unit: { fontSize: 18 },
+  card: { padding: 14, borderRadius: 20, backgroundColor: 'white', borderWidth: 1, borderColor: colours.border, gap: 12 },
+  title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 16, color: colours.primary },
+  summaryToggle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 10 },
   label: { fontFamily: 'Agrandir-Regular', fontSize: 13, lineHeight: 19, color: colours.textSecondary },
-  divider: { width: 1, height: 46, backgroundColor: '#DDD5F2' },
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   subtitle: { fontFamily: 'Agrandir-Regular', fontSize: 15, color: colours.textPrimary },
   hint: { fontFamily: 'Agrandir-Regular', fontSize: 12, color: colours.textSecondary },
