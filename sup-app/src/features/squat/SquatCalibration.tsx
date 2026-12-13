@@ -2,38 +2,97 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { useIMUContext } from '../../contexts/IMUContext';
 import PressFeedback from '../../components/ui/PressFeedback';
-import WalkPostureFigure from '../../components/desk/WalkPostureFigure';
-import { BACKWARD_LEAN, POSES } from '../../components/desk/DeskPostureFigure';
+import { UPRIGHT, FORWARD_LEAN, BACKWARD_LEAN, TILTED_RIGHT, TILTED_LEFT } from '../../components/desk/DeskPostureFigure';
 import { colours } from '../../../theme/colours';
-import { SQUAT_STEPS } from './useSquatTracking';
-const DEMOS = [POSES.upright, POSES.forward_lean, BACKWARD_LEAN, POSES.tilted_right, POSES.tilted_left];
+import SquatFigure from './SquatFigure';
+import SquatCalibrationModal, { type CalibrationStepView, type CaptureRow } from './SquatCalibrationModal';
+import { SQUAT_STEPS, SQUAT_CAPTURE_MS, squatAngles, readAngles, calibrationPrerequisite, type SquatCaptures } from './squatCalibrationModel';
+
+const REST_HINT = 'use a comfortable squat, not your deepest one. stand up and rest between captures. keep each lean gentle.';
+export const SQUAT_CALIBRATION_VIEWS: readonly CalibrationStepView[] = [
+  { title: SQUAT_STEPS[0], instruction: 'stand tall with your arms relaxed. hold still while we record your standing reference.', hint: 'this is the position you return to at the end of each movement.', seconds: 3, pose: UPRIGHT, squatAmount: 0 },
+  { title: SQUAT_STEPS[1], instruction: 'lower into a comfortable squat with your usual good back posture. hold there, then tap start.', hint: REST_HINT, seconds: 3, pose: UPRIGHT, squatAmount: 0.75, squatDemo: true },
+  { title: SQUAT_STEPS[2], instruction: 'return to the same comfortable squat. gently round your upper back forward, then hold for the capture.', hint: REST_HINT, seconds: 3, pose: FORWARD_LEAN, squatAmount: 0.75 },
+  { title: SQUAT_STEPS[3], instruction: 'in your comfortable squat, gently extend your upper back backward. hold that small change for the capture.', hint: REST_HINT, seconds: 3, pose: BACKWARD_LEAN, squatAmount: 0.75 },
+  { title: SQUAT_STEPS[4], instruction: 'in your comfortable squat, gently lean your upper body to the right. keep both feet planted and hold for the capture.', hint: REST_HINT, seconds: 3, pose: TILTED_RIGHT, squatAmount: 0.75 },
+  { title: SQUAT_STEPS[5], instruction: 'in your comfortable squat, gently lean your upper body to the left. keep both feet planted and hold for the capture.', hint: REST_HINT, seconds: 3, pose: TILTED_LEFT, squatAmount: 0.75 },
+  { title: SQUAT_STEPS[6], instruction: 'start standing for a second. squat down comfortably and stand up slowly once or twice. finish standing before the countdown ends.', hint: 'we capture your movement direction and angle range, without setting a required squat depth.', seconds: SQUAT_CAPTURE_MS[6] / 1000, pose: UPRIGHT, squatAmount: 0.85, squatDemo: true, movementCapture: true },
+];
+const degrees = (value: number) => `${value.toFixed(1)}°`;
+export function capturedSquatRows(records: SquatCaptures, index: number): CaptureRow[] {
+  const record = records[index];
+  if (!record) return [];
+  const angles = record.angles;
+  if (index === 0) return [
+    { label: 'top roll / pitch', value: `${degrees(angles.topRoll)} / ${degrees(angles.topPitch)}` },
+    { label: 'bottom roll / pitch', value: `${degrees(angles.bottomRoll)} / ${degrees(angles.bottomPitch)}` },
+  ];
+  const values = squatAngles(angles, records[0]!.angles, records[1]?.angles);
+  if (index === 6) return [
+    { label: 'torso movement range', value: degrees(Math.abs(record.excursion!)) },
+    { label: 'down-and-up cycles captured', value: String(record.cycles) },
+  ];
+  if (index === 1) return [
+    { label: 'torso change from standing', value: degrees(Math.abs(values.excursion)) },
+    { label: 'top / bottom roll', value: `${degrees(angles.topRoll)} / ${degrees(angles.bottomRoll)}` },
+  ];
+  return [{ label: index < 4 ? 'back angle from squat reference' : 'side angle from squat reference', value: degrees(Math.abs(index < 4 ? values.sagittal : values.lateral)) }];
+}
 export default function SquatCalibration() {
-    const { squat, activeMode, bothConnected } = useIMUContext();
-    const [editing, setEditing] = useState(false);
-    const { restartCalibration } = squat;
-    useEffect(() => () => restartCalibration(), [restartCalibration]);
-    useEffect(() => { setEditing(false); }, [squat.baseline]);
-    const setup = editing || !squat.baseline;
-    const disabled = !bothConnected || !squat.available || !squat.loaded || squat.capturing || activeMode !== null;
-    return <View style={styles.body}>
-    <Text style={styles.title}>s’quat standing calibration</Text>
-    <Text style={styles.text}>five standing positions personalise your back-form readings. squat depth is not calibrated yet.</Text>
-    {setup ? <>
-      <View style={{ height: 260, alignItems: 'center' }}><WalkPostureFigure color={colours.primary} walking={false} pose={DEMOS[squat.step]}/></View>
-      <Text style={styles.title}>{squat.step + 1} / 5 · {SQUAT_STEPS[squat.step]}</Text>
-      <Text style={styles.text}>keep your feet planted. move into a comfortable position, then hold still while we capture it.</Text>
-      <PressFeedback style={[styles.button, disabled && { opacity: 0.4 }]} disabled={disabled} onPress={squat.captureStep}>
-        <Text style={styles.buttonText}>{squat.capturing ? 'hold still · capturing…' : 'capture position'}</Text>
-      </PressFeedback>
-      {squat.step > 0 && <PressFeedback onPress={squat.restartCalibration}><Text style={styles.link}>restart calibration</Text></PressFeedback>}
-      {editing && squat.baseline && squat.step === 0 && !squat.capturing && <PressFeedback onPress={() => setEditing(false)}><Text style={styles.link}>done</Text></PressFeedback>}
-    </> : <>
-      <Text style={styles.text}>✓ calibrated {new Date(squat.baseline!.capturedAt).toLocaleDateString()}</Text>
-      <PressFeedback disabled={activeMode !== null} onPress={() => { squat.restartCalibration(); setEditing(true); }}><Text style={styles.link}>re-calibrate</Text></PressFeedback>
-    </>}
-    {activeMode !== null && <Text style={styles.text}>end your current session before calibrating.</Text>}
-    {(!bothConnected || !squat.available) && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
-    {squat.error && <Text accessibilityRole="alert" style={styles.error}>{squat.error}</Text>}
+  const { squat, activeMode, bothConnected, topSensor, bottomSensor } = useIMUContext();
+  const [visible, setVisible] = useState(false);
+  const { cancelCapture } = squat;
+  useEffect(() => () => cancelCapture(), [cancelCapture]);
+  const close = () => { cancelCapture(); setVisible(false); };
+  const canRead = bothConnected && squat.available;
+  const prerequisite = calibrationPrerequisite(squat.captures, squat.step);
+  const warning = activeMode !== null ? 'end your current session before calibrating.'
+    : !canRead ? 'connect both s’pots and wait for live readings.' : prerequisite;
+  const canCapture = !warning && squat.loaded && !squat.capturing;
+  let liveRows: CaptureRow[] = [{ label: 'sensor angles', value: '—' }];
+  let liveHint = 'waiting for both s’pots';
+  if (canRead && topSensor.latest && bottomSensor.latest) {
+    const angles = readAngles(topSensor.latest, bottomSensor.latest);
+    const standing = squat.captures[0]?.angles;
+    const zero = squat.captures[1]?.angles;
+    if (squat.step === 0 || !standing) {
+      liveRows = [
+        { label: 'top roll / pitch', value: `${degrees(angles.topRoll)} / ${degrees(angles.topPitch)}` },
+        { label: 'bottom roll / pitch', value: `${degrees(angles.bottomRoll)} / ${degrees(angles.bottomPitch)}` },
+      ];
+      liveHint = 'current sensor orientation';
+    } else {
+      const values = squatAngles(angles, standing, zero);
+      const movement = squat.step === 1 || squat.step === 6;
+      liveRows = [{ label: movement ? 'torso change' : squat.step < 4 ? 'back angle' : 'side angle',
+        value: degrees(Math.abs(movement ? values.excursion : squat.step < 4 ? values.sagittal : values.lateral)) }];
+      liveHint = movement ? 'from your standing reference · not a depth measurement' : zero ? 'from your comfortable squat reference' : 'capture step 2 for a squat reference';
+    }
+  }
+  return <View style={s.body}>
+    <Text style={s.description}>calibrate in a comfortable squat, then capture a down-and-up movement. each step shows live angles and saves its reading for review.</Text>
+    <View style={s.overview}>
+      <View style={s.figure}><SquatFigure progress={0.75} color={colours.primary} /></View>
+      <View style={s.list}>
+        {SQUAT_STEPS.map((title,index) => <Text key={title} style={s.item}>{squat.captures[index] ? '✓' : '○'} {title}</Text>)}
+      </View>
+    </View>
+    <PressFeedback style={s.button} onPress={() => setVisible(true)}><Text style={s.buttonText}>{squat.complete ? 'review / re-calibrate' : 'calibrate now'}</Text></PressFeedback>
+    {squat.baseline && <Text style={s.note}>✓ calibrated {new Date(squat.baseline.capturedAt).toLocaleString()}</Text>}
+    <SquatCalibrationModal visible={visible} onClose={close} steps={SQUAT_CALIBRATION_VIEWS}
+      selected={squat.step} onSelect={squat.selectStep}
+      results={squat.captures.map((record,index) => record ? { capturedAt: record.capturedAt, rows: capturedSquatRows(squat.captures,index) } : null)}
+      onCapture={() => squat.captureStep(squat.step)} onRestart={squat.restartCalibration}
+      capturing={squat.capturing} countdown={squat.countdown} canCapture={!!canCapture}
+      warning={warning} error={squat.error} liveRows={liveRows} liveHint={liveHint} complete={squat.complete} />
   </View>;
 }
-const styles = StyleSheet.create({ body: { gap: 12 }, title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 16, color: colours.textPrimary }, text: { fontFamily: 'Agrandir-Regular', fontSize: 14, lineHeight: 21, color: colours.textSecondary }, button: { backgroundColor: colours.primary, borderRadius: 22, padding: 15, alignItems: 'center' }, buttonText: { color: 'white', fontFamily: 'Agrandir-Regular' }, link: { color: colours.primary, textAlign: 'center', padding: 10, fontFamily: 'Agrandir-Regular' }, error: { color: '#A52B29', fontSize: 14 } });
+const s = StyleSheet.create({
+  body: { gap: 14 }, description: { fontSize: 14, lineHeight: 21, color: colours.textSecondary, fontFamily: 'Agrandir-Regular' },
+  overview: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  figure: { width: 100, height: 145, alignItems: 'center', justifyContent: 'center', transform: [{ scale: 0.5 }] },
+  list: { flex: 1, gap: 6 }, item: { fontSize: 12, lineHeight: 17, color: colours.textPrimary },
+  button: { padding: 15, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' },
+  buttonText: { color: 'white', fontFamily: 'Agrandir-Regular' },
+  note: { color: colours.textSecondary, fontSize: 12, textAlign: 'center' },
+});

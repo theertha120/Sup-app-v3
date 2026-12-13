@@ -20,15 +20,18 @@ function geometry(progress: number, pose: Joints) {
         leg: `M ${hx} ${hy} L ${100 + 30 * progress} ${182 + 8 * progress} L 100 232 L 121 232`,
         arm: `M ${shoulder.x} ${shoulder.y + 5} L ${shoulder.x + 8 + 23 * progress} ${shoulder.y + 35} L ${shoulder.x + 18 + 45 * progress} ${shoulder.y + 42 - 15 * progress}` };
 }
-export default function SquatFigure({ progress = 0, state = 'upright', color = '#4CAF50' }: {
+export default function SquatFigure({ progress = 0, state = 'upright', color = '#4CAF50', pose: poseOverride, duration = 160 }: {
+    pose?: Joints;
+    duration?: number;
     progress?: number;
     state?: PostureState;
     color?: string;
 }) {
     const reduced = useReducedMotion();
-    const amount = useSharedValue(progress), pose = useSharedValue(POSES[state]);
-    useEffect(() => { amount.value = withTiming(progress, { duration: reduced ? 0 : 160 }); }, [progress, reduced, amount]);
-    useEffect(() => { pose.value = withTiming(POSES[state], { duration: reduced ? 0 : 350 }); }, [state, reduced, pose]);
+    const targetPose = poseOverride ?? POSES[state];
+    const amount = useSharedValue(progress), pose = useSharedValue(targetPose);
+    useEffect(() => { amount.value = withTiming(progress, { duration: reduced ? 0 : duration }); }, [progress, reduced, amount, duration]);
+    useEffect(() => { pose.value = withTiming(targetPose, { duration: reduced ? 0 : Math.max(350, duration) }); }, [targetPose, reduced, pose, duration]);
     const head = useAnimatedProps(() => { const g = geometry(amount.value, pose.value); return { cx: g.head.x, cy: g.head.y }; });
     const torso = useAnimatedProps(() => ({ d: geometry(amount.value, pose.value).torso }));
     const leg = useAnimatedProps(() => ({ d: geometry(amount.value, pose.value).leg }));
