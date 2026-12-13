@@ -8,7 +8,7 @@ This first version adds a third mode in the second tab and an independent guided
 2. Connect both s’pots, in the usual shoulder-blade/lower-back positions. End any running session.
 3. In s’pot setup, choose s’quat and tap calibrate to open the modal. Capture standing, then a comfortable squat, followed by gentle forward/backward/right/left back changes while holding that squat. Each hold takes 3 seconds. Stand and rest between steps. Finally capture 12 seconds containing a slow down-and-up squat movement, starting with a brief standing pause and returning upright once. Recalibrate after moving the sensors.
 4. Review live degrees during capture and saved degrees/dates afterward. Tap numbered steps to revisit or redo them. Changing standing or squat reference invalidates dependent steps in the draft; the last complete saved calibration remains usable until the replacement is complete.
-5. In the second tab choose s’quat, start, and stand tall briefly until the phase says standing.
+5. In the second tab choose s’quat, start, and stand tall briefly until the phase says standing. If it stays on “stand tall to begin” while you are upright, tap “set standing position” and pause briefly. This re-zeros the current session only, preserving relative form references and completed counts; it does not overwrite saved calibration.
 6. Lower slowly, reverse direction, and return to standing. Test five cycles, shallow movements, forward bends, and sit-to-stands separately. Record which movements are counted.
 7. End s’quat to see the count and the latest ten cycle summaries. Starting another s’quat session clears that summary; restarting the app also clears it. Calibration is saved locally.
 

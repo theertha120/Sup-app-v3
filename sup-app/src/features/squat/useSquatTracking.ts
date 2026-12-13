@@ -145,7 +145,14 @@ export function useSquatTracking(active: boolean) {
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
+  const setStandingPosition = useCallback(() => {
+    const p = packets.current;
+    if (!refs.current.active || !tracker.current || !p.top || !p.bottom
+      || Date.now() - Math.min(p.topAt, p.bottomAt) > 750) return;
+    tracker.current.setStandingPosition(p.top, p.bottom);
+    setReading(tracker.current.update(p.top, p.bottom, Date.now()));
+  }, []);
   return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,
-    captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
+    captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,setStandingPosition }),
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,setStandingPosition]);
 }

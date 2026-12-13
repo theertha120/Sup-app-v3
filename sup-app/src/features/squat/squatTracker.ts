@@ -32,6 +32,19 @@ export function createSquatTracker(
     phase = 'standing'; filtered = null; lastAt = null; armed = false;
     stillSince = null; candidateSince = null; formMs = {};
   }
+  function setStandingPosition(top: ParsedIMU, bottom: ParsedIMU) {
+    const neutral = { topRoll: top.angle.roll, bottomRoll: bottom.angle.roll,
+      topPitch: top.angle.pitch, bottomPitch: bottom.angle.pitch };
+    const formNeutral = baseline.formNeutral ? { ...baseline.formNeutral } : undefined;
+    if (formNeutral) {
+      for (const key of Object.keys(neutral) as (keyof NeutralOffset)[]) {
+        formNeutral[key] += angleDelta(neutral[key], baseline.neutral[key]);
+      }
+    }
+    // Session-only re-zero: preserve calibrated relative form and completed reps.
+    baseline = { ...baseline, neutral, formNeutral };
+    interrupt();
+  }
   function update(top: ParsedIMU, bottom: ParsedIMU, now: number): SquatReading {
     const dt = lastAt === null ? 0 : now - lastAt;
     if (dt < 0 || dt > MAX_GAP_MS) interrupt();
@@ -103,5 +116,5 @@ export function createSquatTracker(
     }
     return { phase, excursion: filtered ?? 0, progress, cycles, form, ready: armed };
   }
-  return { update, interrupt };
+  return { update, interrupt, setStandingPosition };
 }
