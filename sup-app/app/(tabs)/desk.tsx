@@ -1,3 +1,4 @@
+import SquatModeView from "../../src/features/squat/SquatModeView";
 import PressFeedback from "@/src/components/ui/PressFeedback";
 import TutorialActions from "@/src/components/onboarding/TutorialActions";
 import React, { useState, useEffect, useRef, useCallback } from "react";
@@ -310,7 +311,7 @@ function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => vo
   const description =
     !bothConnected ? "connect both s'pots to begin."
     : !walkBaseline ? "calibrate s'troll in s'pot setup to start."
-    : activeMode === "desk" ? "s'it is running. tap 'switch to s'troll' to end it and start walking."
+    : activeMode && activeMode !== "walk" ? "another mode is running. tap 'switch to s'troll' to end it and start walking."
     : !running ? "tap 'start s'troll' to start tracking your walking posture."
     : !walkPosture ? "getting a read on your movement…"
     : walking ? `walking with ${STATE_INFO[formState].label}.`
@@ -347,7 +348,7 @@ function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => vo
           </PressFeedback>
         ) : (
           <PressFeedback style={s.updateBtn} onPress={onStart}>
-            <Text style={s.updateBtnText}>{activeMode === "desk" ? "switch to s'troll" : "start s'troll"}</Text>
+            <Text style={s.updateBtnText}>{activeMode ? "switch to s'troll" : "start s'troll"}</Text>
           </PressFeedback>
         )}
       </View>
@@ -560,7 +561,7 @@ export default function DeskScreen() {
   // Text under the s'it figure.
   const figureDescription =
     isTracking ? currentDesc
-    : activeMode === "walk" ? "s'troll is running. tap 'switch to s'it' to track your sitting instead."
+    : activeMode && activeMode !== "desk" ? "another mode is running. tap 'switch to s'it' to track your sitting instead."
     : bothConnected && isNeutralCalibrated
       ? (activeMode === "desk" ? "starting your s'ession…" : "tap 'start s'it' to start tracking your sitting posture.")
     : bothConnected ? "tap 'calibrate posture' below and complete step 1."
@@ -856,7 +857,7 @@ export default function DeskScreen() {
             />
             <View style={s.tutorialTipTextWrap}>
               <Text style={s.tutorialTipText}>
-                track your posture two ways: s'it while you're sitting, and s'troll while you're walking. only one runs at a time. connecting your s'pots doesn't start either, so tap 'start s'it' or 'start s'troll' when you're ready.
+                choose s’it for sitting, s’troll for walking, or s’quat for squat movements. only one runs at a time. connect your s’pots, calibrate your chosen mode, then tap start when you’re ready.
               </Text>
               <TutorialActions>
                 <PressFeedback feedback="link" onPress={() => setTutorialStep("figure-tip")}>
@@ -897,6 +898,11 @@ export default function DeskScreen() {
             <SensorReadings />
           </>
         )}
+
+        {mode === "squat" && (<>
+          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} />
+          <SensorReadings />
+        </>)}
 
         {mode === "desk" && (<>
         {/* Calibration banner */}
@@ -1007,7 +1013,7 @@ export default function DeskScreen() {
             )}
 
             <View style={s.actionRow}>
-              {activeMode === "walk" ? (
+              {activeMode && activeMode !== "desk" ? (
                 <PressFeedback style={s.updateBtn} onPress={handleStartNewSession}>
                   <Text style={s.updateBtnText}>switch to s'it</Text>
                 </PressFeedback>

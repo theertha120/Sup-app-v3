@@ -1,3 +1,4 @@
+import { useSquatTracking } from '../features/squat/useSquatTracking';
 /**
  * IMUContext.tsx
  *
@@ -309,7 +310,7 @@ export interface WalkCalibrationState {
  * stats), "walk" = s'troll (live walk recognition). Only one at a time, and
  * nothing starts on connect — the user picks one (startMode).
  */
-export type TrackingMode = "desk" | "walk";
+export type TrackingMode = "desk" | "walk" | "squat";
 
 /** Live s'troll (walk mode) recognition result. */
 export interface WalkPostureResult {
@@ -343,6 +344,7 @@ export interface InterventionAlert {
 }
 
 export interface IMUContextValue {
+  squat: ReturnType<typeof useSquatTracking>;
   topSensor: IMUSensorData;
   bottomSensor: IMUSensorData;
   posture: PostureResult | null;
@@ -639,6 +641,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     strollWatchdogArmAtRef.current = 0;
   };
   const [activeMode, setActiveModeState] = useState<TrackingMode | null>(null);
+  const squat = useSquatTracking(activeMode === "squat", userId);
+  const { onPacket: onSquatPacket, interrupt: interruptSquat } = squat;
   // Mirror for the packet handler, whose closure is captured once at mount.
   const activeModeRef = useRef<TrackingMode | null>(null);
   // `resume`: carry on a s'troll a previous app process was recording.
@@ -830,9 +834,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       const active = next === "active";
       if (active && !appActiveRef.current) flushUIFromRefs();
       appActiveRef.current = active;
+      if (!active) interruptSquat();
     });
     return () => sub.remove();
-  }, [flushUIFromRefs]);
+  }, [flushUIFromRefs, interruptSquat]);
 
   // ── Load persisted data on mount ──────────────────────────────────────────
 
@@ -1284,6 +1289,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       (slot, dataView) => {
         const parsed = parseIMUPacket(dataView);
         if (!parsed) return;
+        onSquatPacket(slot, parsed, appActiveRef.current);
 
         if (slot === "top") {
           topLatestRef.current = parsed;
@@ -2048,17 +2054,18 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
   const startMode = useCallback((mode: TrackingMode) => {
     if (mode === activeModeRef.current) return;
-    if (mode === "walk") {
+    if (mode === "squat" && (!squat.baseline || !squat.available)) return;
+    if (mode === "walk" || mode === "squat") {
       // Switching from s'it: end and save the seated session first.
       if (sessionStartTimeRef.current !== null) endSessionKeepConnected();
-      applyMode("walk");
+      applyMode(mode);
     } else {
       // Lift the post-end packet suppression; the next joint packet starts the session.
       sessionEndedRef.current = false;
       setSessionEnded(false);
       applyMode("desk");
     }
-  }, [endSessionKeepConnected, applyMode]);
+  }, [endSessionKeepConnected, applyMode, squat.baseline, squat.available]);
 
   const endMode = useCallback(() => {
     if (activeModeRef.current === "desk" && sessionStartTimeRef.current !== null) {
@@ -2079,6 +2086,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const bothConnected = topData.state.connected && bottomData.state.connected;
+  useEffect(() => { if (!bothConnected) interruptSquat(); }, [bothConnected, interruptSquat]);
 
   // ── Live s'troll recognition ──────────────────────────────────────────────
   // standing_still vs walking: bottom s'pot |accel| std dev over the window vs
@@ -2212,6 +2220,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   // actually changed — an inline object here re-rendered every screen using
   // this context on every render of the provider.
   const value = useMemo<IMUContextValue>(() => ({
+    squat,
     topSensor: topData,
     bottomSensor: bottomData,
     posture,
@@ -2230,7 +2239,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     registerStatsTick,
     registerLiveStatus,
   }), [
-    topData, bottomData, posture, bothConnected, sensorsReady,
+    squat, topData, bottomData, posture, bothConnected, sensorsReady,
     discoveredDevices, isScanning, scan, connect, disconnect, disconnectAll,
     endSessionKeepConnected, startNewSession,
     activeMode, startMode, endMode, deskNeutral,
