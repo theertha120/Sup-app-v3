@@ -6,7 +6,7 @@ This first version adds a third mode in the second tab and an independent guided
 
 1. Run `npx expo start --dev-client`, then scan the QR code with the existing development build.
 2. Connect both s’pots, in the usual shoulder-blade/lower-back positions. End any running session.
-3. In s’pot setup, choose s’quat and tap calibrate to open the modal. Capture standing, then a comfortable squat, followed by gentle forward/backward/right/left back changes while holding that squat. Each hold takes 3 seconds. Stand and rest between steps. Finally capture 12 seconds containing a slow down-and-up squat movement, starting and ending standing. Recalibrate after moving the sensors.
+3. In s’pot setup, choose s’quat and tap calibrate to open the modal. Capture standing, then a comfortable squat, followed by gentle forward/backward/right/left back changes while holding that squat. Each hold takes 3 seconds. Stand and rest between steps. Finally capture 12 seconds containing a slow down-and-up squat movement, starting with a brief standing pause and returning upright once. Recalibrate after moving the sensors.
 4. Review live degrees during capture and saved degrees/dates afterward. Tap numbered steps to revisit or redo them. Changing standing or squat reference invalidates dependent steps in the draft; the last complete saved calibration remains usable until the replacement is complete.
 5. In the second tab choose s’quat, start, and stand tall briefly until the phase says standing.
 6. Lower slowly, reverse direction, and return to standing. Test five cycles, shallow movements, forward bends, and sit-to-stands separately. Record which movements are counted.
@@ -25,6 +25,6 @@ Keep the app in the foreground. Backgrounding, disconnection, or a packet gap di
 
 ## Validation
 
-Calibration is stored under `sup_squat_baseline_v2`, including every step’s angles and capture timestamp. The previous standing-only v1 calibration is not accepted; complete the new flow once. The movement step must contain a completed cycle and finish standing.
+Calibration is stored under `sup_squat_baseline_v2`, including every step’s angles and capture timestamp. The previous standing-only v1 calibration is not accepted; complete the new flow once. The movement step must contain one completed cycle anywhere in the recording; moving again afterward does not invalidate it. Calibration uses a 5° return band and 150 ms confirmation to allow a less exact return upright. Session counting retains the 3° return band and 250 ms confirmation.
 
 Synthetic detector tests cover repeated cycles, shallow movement, noise, holds, interrupted attempts, starting away from neutral, and angle wraparound. Provider tests cover real squat holds/movement, reference invalidation, saved timestamps, cancellation, missing prerequisites, old-calibration rejection, mode lifecycle, disconnects, and preservation/reset of the session summary. UI tests cover the modal, live readings, numbered step review, saved results, and capture navigation lock. Physical-device accuracy and animation behaviour still need the phone test above.

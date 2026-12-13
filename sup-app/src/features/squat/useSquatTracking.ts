@@ -83,7 +83,9 @@ export function useSquatTracking(active: boolean) {
       if (c.index === 6) {
         const temporaryBaseline = buildSquatBaseline(records);
         if (!temporaryBaseline) { setError('complete the reference and form steps first.'); return; }
-        const detector = createSquatTracker(temporaryBaseline);
+        // Calibration allows a less exact return to the saved standing pose.
+        // Session counting keeps its normal noise bands and timing.
+        const detector = createSquatTracker(temporaryBaseline, { returnDeg: 5, confirmMs: 150 });
         let result: SquatReading | null = null;
         let peak = 0;
         for (const sample of c.samples) {
@@ -91,8 +93,8 @@ export function useSquatTracking(active: boolean) {
           const excursion = squatAngles(readAngles(sample.top,sample.bottom), temporaryBaseline.neutral).excursion;
           if (excursion * temporaryBaseline.movementSign > peak * temporaryBaseline.movementSign) peak = excursion;
         }
-        if (!result?.cycles.length || result.phase !== 'standing' || !result.ready) {
-          setError('start standing, make a slow down-and-up movement, then finish standing before the countdown ends.'); return;
+        if (!result?.cycles.length) {
+          setError('stand briefly at the start, then make one down-and-up movement and pause upright. no need to match your exact starting angle.'); return;
         }
         record.excursion = peak; record.cycles = result.cycles.length;
       } else {

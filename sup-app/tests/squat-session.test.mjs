@@ -66,6 +66,27 @@ test('old standing-only calibration is not accepted as squat calibration',async(
  const s=setupImu({autoDesk:false,storage:fakeAsyncStorage({sup_squat_baseline_v1:JSON.stringify(base)})});
  await flush();s.rerender();assert.equal(s.ctx().squat.baseline,null);
 });
+test('movement calibration accepts a slightly different upright angle',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(6);s.rerender();s.stream(600);
+ for(let d=0;d>=-30;d-=2)s.stream(100,d);
+ s.stream(500,-30);
+ for(let d=-30;d<=-4;d+=2)s.stream(100,d);
+ s.stream(8500,-4);await flush();s.rerender();
+ assert.equal(s.ctx().squat.error,null);
+ assert.notEqual(s.ctx().squat.captures[6].capturedAt,capturedAt);
+ assert.ok(s.ctx().squat.captures[6].cycles>=1);
+});
+test('movement calibration keeps a completed cycle even if another starts before time runs out',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(6);s.rerender();s.cycle();
+ s.stream(7000,-20);await flush();s.rerender();
+ assert.equal(s.ctx().squat.error,null);
+ assert.notEqual(s.ctx().squat.captures[6].capturedAt,capturedAt);
+});
+test('movement calibration still rejects lowering without returning upright',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(6);s.rerender();s.stream(600);s.stream(12000,-30);
+ assert.equal(s.ctx().squat.captures[6].capturedAt,capturedAt);
+ assert.match(s.ctx().squat.error,/down-and-up/);
+});
 test('backward form capture can bring the torso average near standing while lower sensor stays displaced',async()=>{
  const s=await setup(false);
  s.ctx().squat.captureStep(0);s.rerender();s.stream(3300);

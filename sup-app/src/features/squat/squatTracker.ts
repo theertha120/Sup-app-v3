@@ -15,7 +15,12 @@ const CONFIRM_MS = 250, MAX_GAP_MS = 1000;
 export const angleDelta = (angle: number, zero: number) => ((angle - zero + 540) % 360) - 180;
 
 /** Provisional torso-motion cycles, not a measure of knee angle or squat depth. */
-export function createSquatTracker(baseline: ClinicalBaseline & { formNeutral?: NeutralOffset; squatExcursion?: number; movementSign?: 1 | -1 }) {
+export function createSquatTracker(
+  baseline: ClinicalBaseline & { formNeutral?: NeutralOffset; squatExcursion?: number; movementSign?: 1 | -1 },
+  options: { returnDeg?: number; confirmMs?: number } = {},
+) {
+  const returnDeg = options.returnDeg ?? RETURN_DEG;
+  const confirmMs = options.confirmMs ?? CONFIRM_MS;
   let phase: SquatPhase = 'standing';
   let cycles: SquatCycle[] = [];
   let lastAt: number | null = null, filtered: number | null = null;
@@ -59,14 +64,14 @@ export function createSquatTracker(baseline: ClinicalBaseline & { formNeutral?: 
     ).state;
     previousForm = form;
     if (!armed) {
-      if (distance <= RETURN_DEG) {
+      if (distance <= returnDeg) {
         stillSince ??= now;
-        if (now - stillSince >= CONFIRM_MS) armed = true;
+        if (now - stillSince >= confirmMs) armed = true;
       } else stillSince = null;
     } else if (phase === 'standing') {
       if ((baseline.movementSign ? filtered * baseline.movementSign : distance) >= MOVE_DEG) {
         candidateSince ??= now;
-        if (now - candidateSince >= CONFIRM_MS) {
+        if (now - candidateSince >= confirmMs) {
           phase = 'descending'; direction = baseline.movementSign ?? (Math.sign(filtered) || 1);
           startAt = candidateSince; peak = distance; formMs = {}; candidateSince = null;
         }
@@ -78,7 +83,7 @@ export function createSquatTracker(baseline: ClinicalBaseline & { formNeutral?: 
         peak = Math.max(peak, along);
         if (peak - along >= REVERSE_DEG) {
           candidateSince ??= now;
-          if (now - candidateSince >= CONFIRM_MS) { phase = 'bottom'; candidateSince = null; low = along; }
+          if (now - candidateSince >= confirmMs) { phase = 'bottom'; candidateSince = null; low = along; }
         } else candidateSince = null;
       } else if (phase === 'bottom') {
         phase = 'ascending'; low = along;
@@ -86,9 +91,9 @@ export function createSquatTracker(baseline: ClinicalBaseline & { formNeutral?: 
         low = Math.min(low, along);
         // A second lowering before standing invalidates this attempt.
         if (along - low >= MOVE_DEG) interrupt();
-        else if (distance <= RETURN_DEG) {
+        else if (distance <= returnDeg) {
           candidateSince ??= now;
-          if (now - candidateSince >= CONFIRM_MS) {
+          if (now - candidateSince >= confirmMs) {
             const dominant = (Object.entries(formMs) as [PostureState, number][]).sort((a,b) => b[1]-a[1])[0]?.[0] ?? form;
             cycles = [...cycles, { number: cycles.length + 1, durationMs: now - startAt, form: dominant }];
             phase = 'standing'; candidateSince = null; formMs = {};

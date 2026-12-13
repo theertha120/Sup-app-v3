@@ -17,7 +17,7 @@ export const SQUAT_CALIBRATION_VIEWS: readonly CalibrationStepView[] = [
   { title: SQUAT_STEPS[3], instruction: 'in your comfortable squat, gently extend your upper back backward. hold that small change for the capture.', hint: REST_HINT, seconds: 3, pose: BACKWARD_LEAN, squatAmount: 0.75 },
   { title: SQUAT_STEPS[4], instruction: 'in your comfortable squat, gently lean your upper body to the right. keep both feet planted and hold for the capture.', hint: REST_HINT, seconds: 3, pose: TILTED_RIGHT, squatAmount: 0.75 },
   { title: SQUAT_STEPS[5], instruction: 'in your comfortable squat, gently lean your upper body to the left. keep both feet planted and hold for the capture.', hint: REST_HINT, seconds: 3, pose: TILTED_LEFT, squatAmount: 0.75 },
-  { title: SQUAT_STEPS[6], instruction: 'start standing for a second. squat down comfortably and stand up slowly once or twice. finish standing before the countdown ends.', hint: 'we capture your movement direction and angle range, without setting a required squat depth.', seconds: SQUAT_CAPTURE_MS[6] / 1000, pose: UPRIGHT, squatAmount: 0.85, squatDemo: true, movementCapture: true },
+  { title: SQUAT_STEPS[6], instruction: 'stand for a second, squat down comfortably once, then stand up and pause. you have 12 seconds to complete the movement.', hint: 'we capture your movement direction and angle range, without setting a required squat depth.', seconds: SQUAT_CAPTURE_MS[6] / 1000, pose: UPRIGHT, squatAmount: 0.85, squatDemo: true, movementCapture: true },
 ];
 const degrees = (value: number) => `${value.toFixed(1)}°`;
 export function capturedSquatRows(records: SquatCaptures, index: number): CaptureRow[] {

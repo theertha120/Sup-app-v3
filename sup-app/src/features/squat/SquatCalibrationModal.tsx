@@ -125,7 +125,7 @@ export default function SquatCalibrationModal(props: Props) {
             {warning && <Text style={s.warning}>{warning}</Text>}
             {error && <Text accessibilityRole="alert" style={s.warning}>{error}</Text>}
             {capturing ? <View style={s.countdown}>
-              <Text style={[s.count, { color: stepColor }]}>{countdown}</Text><Text style={s.hint}>{step.movementCapture ? 'keep moving through the squat and return to standing' : 'hold still…'}</Text>
+              <Text style={[s.count, { color: stepColor }]}>{countdown}</Text><Text style={s.hint}>{step.movementCapture ? 'stand briefly, squat once, then pause upright' : 'hold still…'}</Text>
             </View> : <>
               {saved && <>
                 <View style={s.savedBanner}>
@@ -148,7 +148,7 @@ export default function SquatCalibrationModal(props: Props) {
                 </> : <>
                   {selected > 0 && <PressFeedback style={s.secondary} onPress={() => choose(selected - 1)}><Text style={s.secondaryText}>back</Text></PressFeedback>}
                   <PressFeedback disabled={!canCapture} onPress={onCapture} style={[s.primary, { backgroundColor: stepColor, flex: 2 }, !canCapture && s.disabled]}>
-                    <Text style={s.primaryText}>{step.movementCapture ? `start — squat for ${step.seconds} seconds` : `start — hold for ${step.seconds} seconds`}</Text>
+                    <Text style={s.primaryText}>{step.movementCapture ? `start — ${step.seconds} seconds for one squat` : `start — hold for ${step.seconds} seconds`}</Text>
                   </PressFeedback>
                 </>}
               </View>
