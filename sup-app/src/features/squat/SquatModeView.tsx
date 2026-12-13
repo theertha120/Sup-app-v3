@@ -20,7 +20,7 @@ export default function SquatModeView({ onStart }: {
       <Text style={styles.title}>{running ? (!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]) : 's’quat'}</Text>
       <SquatFigure progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
       <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
-      <Text style={styles.text}>{!running && r ? 'squats · last session' : 'squats'}</Text>
+      <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
       {live && r && <Text style={styles.text}>back form · {POSTURE_LABELS[r.form]}</Text>}
     </View>
     {running ? <>
