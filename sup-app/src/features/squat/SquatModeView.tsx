@@ -17,7 +17,7 @@ export default function SquatModeView({ onStart }: {
     const canStart = bothConnected && squat.available && !!squat.baseline && squat.loaded;
     return <View style={styles.section}>
     <View style={styles.card}>
-      <Text style={styles.title}>{running ? (!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]) : 's’quat'}</Text>
+      {running && <Text style={styles.title}>{!live ? 'waiting for live readings' : !r?.ready ? 'stand tall to begin' : PHASE_LABELS[r.phase]}</Text>}
       <SquatFigure height={190} progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
       <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
       <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
@@ -39,4 +39,4 @@ export default function SquatModeView({ onStart }: {
     </View>}
   </View>;
 }
-const styles = StyleSheet.create({ section: { gap: 14, marginBottom: 18 }, card: { padding: 18, borderRadius: 26, backgroundColor: 'white', borderWidth: 1, borderColor: '#E8E1F5', gap: 10 }, title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: colours.primary, textAlign: 'center' }, count: { fontSize: 52, fontWeight: '600', fontVariant: ['tabular-nums'], color: colours.primary, textAlign: 'center' }, text: { fontSize: 14, fontFamily: 'Agrandir-Regular', color: colours.textPrimary, lineHeight: 22, textAlign: 'center' }, note: { fontSize: 12, fontFamily: 'Agrandir-Regular', color: colours.textSecondary, lineHeight: 18, textAlign: 'center' }, button: { padding: 16, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' }, buttonText: { color: 'white', fontFamily: 'Agrandir-Regular', fontSize: 16 } });
+const styles = StyleSheet.create({ section: { alignSelf: 'stretch', gap: 14, marginBottom: 18 }, card: { padding: 18, borderRadius: 26, backgroundColor: 'white', borderWidth: 1, borderColor: '#E8E1F5', gap: 10 }, title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: colours.primary, textAlign: 'center' }, count: { fontSize: 52, fontWeight: '600', fontVariant: ['tabular-nums'], color: colours.primary, textAlign: 'center' }, text: { fontSize: 14, fontFamily: 'Agrandir-Regular', color: colours.textPrimary, lineHeight: 22, textAlign: 'center' }, note: { fontSize: 12, fontFamily: 'Agrandir-Regular', color: colours.textSecondary, lineHeight: 18, textAlign: 'center' }, button: { padding: 16, borderRadius: 24, backgroundColor: colours.primary, alignItems: 'center' }, buttonText: { color: 'white', fontFamily: 'Agrandir-Regular', fontSize: 16 } });
