@@ -167,3 +167,44 @@ test('a slow summary load cannot overwrite a newly started session',async()=>{
  resolveSaved(JSON.stringify({version:1,cycles:[{number:1,durationMs:1000,form:'upright'}]}));
  await flush();s.rerender();assert.equal(s.ctx().squat.reading.cycles.length,0);
 });
+test('cloud session starts, snapshots and finalizes one ID then rebuilds its day',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();await flush();
+ assert.equal(s.calls.squatSave.length,1);
+ const started=s.calls.squatSave[0];assert.equal(started.userId,'user-1');assert.equal(started.squatCount,0);assert.equal(started.completed,false);
+ s.cycle();await flush();s.rerender();
+ assert.equal(s.calls.squatSave.at(-1).squatCount,1);
+ s.stream(22000);await flush();
+ assert.ok(s.calls.squatSave.at(-1).totalDurationMs>=20000);
+ s.ctx().endMode();s.rerender();await flush();
+ const ended=s.calls.squatSave.at(-1);assert.ok(ended.totalDurationMs>=27000);assert.equal(ended.completed,true);assert.equal(ended.id,started.id);
+ assert.equal(Object.values(ended.formCounts).reduce((a,b)=>a+b,0),1);
+ assert.equal(s.calls.squatRebuild.at(-1).id,started.id);
+ assert.equal(s.calls.squatRebuild.at(-1).completed,true);
+ assert.equal(s.calls.start.length,0);assert.equal(s.calls.strollStart.length,0);
+});
+test('background and disconnect pauses preserve completed reps but exclude gaps from cloud duration',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();await flush();
+ s.background();await flush();const before=s.calls.squatSave.at(-1).totalDurationMs;
+ s.stream(30000,-40);await flush();assert.equal(s.calls.squatSave.at(-1).totalDurationMs,before);
+ s.active();s.stream(1000);s.dropped('bottom');s.rerender();await flush();
+ const disconnected=s.calls.squatSave.at(-1).totalDurationMs;
+ s.clock.advance(30000);s.connected('bottom');s.rerender();s.stream(1000);
+ s.ctx().endMode();s.rerender();await flush();
+ const end=s.calls.squatSave.at(-1);assert.equal(end.squatCount,1);
+ assert.ok(end.totalDurationMs-disconnected<=1000);
+ assert.ok(end.totalDurationMs-before<=2000);
+});
+test('switching modes finalizes squat and a later start gets a fresh session ID',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();await flush();
+ const id=s.calls.squatSave.at(-1).id;
+ s.ctx().startMode('walk');s.rerender();await flush();
+ assert.equal(s.calls.squatSave.at(-1).completed,true);
+ s.ctx().startMode('squat');s.rerender();await flush();
+ assert.notEqual(s.calls.squatSave.at(-1).id,id);assert.equal(s.calls.squatSave.at(-1).squatCount,0);
+});
+test('guest sessions stay local and do not enter the cloud outbox',async()=>{
+ const s=setupImu({autoDesk:false,userId:null,storage:fakeAsyncStorage({sup_squat_baseline_v2:JSON.stringify(base)})});
+ await flush();s.rerender();s.connected('top');s.connected('bottom');s.rerender();s.stream(500);
+ s.ctx().startMode('squat');s.rerender();s.stream(22000);s.ctx().endMode();s.rerender();await flush();
+ assert.equal(s.calls.squatSave.length,0);assert.ok(![...s.storage.store.keys()].some(key=>key.startsWith('sup_squat_outbox')));
+});
