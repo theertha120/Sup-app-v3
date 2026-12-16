@@ -2,9 +2,22 @@
 // goalBank.ts) is checked against one local day of the app's own data:
 //   ci_*            check-ins (reminder_log), excluding re-engagement reminders
 //   sc_*, up_*, *_max  posture quality: s'up s'core (posture_daily) and posture
-//                   time from completed desk sessions (posture_sessions)
-//   dk_*            completed desk sessions (posture_sessions)
+//                   time from desk sessions (posture_sessions)
+//   dk_*            desk sessions (posture_sessions)
 //   ex_*            exercise logs dated that day (exercise_workouts)
+//   wk_*            s'troll sessions (stroll_sessions): walking time, and
+//                   posture while walking as a share of walking time
+//   sq_*            s'quat sessions (squat_sessions, updated after every rep, so
+//                   running sessions count): squat counts and squats per back
+//                   form; parts of the day go by when each session started
+//   all_*           posture across modes: s'it posture time and s'troll walking
+//                   time by the same posture states (s'quat stores squats per
+//                   form, not time, so it only counts toward all_modes)
+// Running sessions count too (s'it and s'troll rows are saved every 20s, s'quat
+// rows after every squat), so goals can complete mid-session. Posture-share
+// goals ("under X%" and "X% or more") therefore judge one session at a time
+// ("a session of Y or more, with ..."): a session that reaches Y while its
+// share meets the limit has met the goal.
 // Pure, React-free; the hook fetches GoalDayData and saves completions.
 import { EXERCISES, type Workout } from "../../features/exercise/model";
 
@@ -30,16 +43,33 @@ export interface CheckIn {
   interactedAt: number | null;
   action: string | null;
 }
+/** A s'it session so far; `endedAt` is its last save while `running`. */
 export interface DeskSession {
   startedAt: number;
   endedAt: number | null;
   durationMs: number;
   stateTotals: Record<string, number> | null;
+  running?: boolean;
+}
+/** A s'troll so far (running ones included). `stateTotals` is walking time per posture state. */
+export interface StrollSession {
+  startedAt: number;
+  endedAt: number | null;
+  walkingMs: number;
+  stateTotals: Record<string, number> | null;
+}
+/** A s'quat session so far (squat_sessions). `formCounts` is squats per back form, not time. */
+export interface SquatSession {
+  startedAt: number;
+  squatCount: number;
+  formCounts: Record<string, number>;
 }
 export interface GoalDayData {
   checkIns: CheckIn[];
   sessions: DeskSession[];
   workouts: Workout[];
+  strolls: StrollSession[];
+  squats: SquatSession[];
   supScore: number | null;
   yesterdaySupScore: number | null;
   yesterdayDeskMs: number | null;
@@ -168,7 +198,7 @@ const distinctNames = (list: { name: string }[]) => new Set(list.map((e) => e.na
 
 /** Workouts saved after the day's first finished desk session. */
 function workoutsAfterDesk(data: GoalDayData): Workout[] {
-  const ends = data.sessions.map((s) => s.endedAt).filter((t): t is number => t != null);
+  const ends = data.sessions.filter((s) => !s.running).map((s) => s.endedAt).filter((t): t is number => t != null);
   if (ends.length === 0) return [];
   const firstEnd = Math.min(...ends);
   return data.workouts.filter((w) => Date.parse(w.created_at) > firstEnd);
@@ -179,20 +209,66 @@ const count = (current: number, target: number, unit: string): GoalProgress =>
 const flag = (met: boolean, unit = "done"): GoalProgress => ({ current: met ? 1 : 0, target: 1, unit, done: met });
 const minutes = (ms: number) => ms / MIN;
 
-/** Minimum tracked time plus a posture-share condition (e.g. "under 10% severe"). */
-function shareRule(data: GoalDayData, states: string[], maxPct: number, minMinutes: number): GoalProgress {
-  const t = postureTotals(data.sessions);
-  const pct = pctOf(states.reduce((s, k) => s + (t[k] ?? 0), 0), t.all);
-  const tracked = minutes(t.all);
-  const ok = pct < maxPct;
-  return {
-    current: Math.floor(tracked),
-    target: minMinutes,
-    unit: "min tracked",
-    done: tracked >= minMinutes && ok,
-    ...(tracked > 0 && !ok && { blocked: `${Math.round(pct)}% so far — needs under ${maxPct}%` }),
-  };
+/**
+ * "A session of `minimum` or more, with under `maxPct`% ...": progress is the
+ * biggest session that's still under the limit. Never blocked, since a later
+ * session can still meet it.
+ */
+function sessionUnder(sessions: { size: number; pct: number }[], maxPct: number, minimum: number, unit: string): GoalProgress {
+  return count(Math.max(0, ...sessions.filter((s) => s.pct < maxPct).map((s) => s.size)), minimum, unit);
 }
+/** Same for "a session of `minimum` or more, with `minPct`% or more ...". */
+function sessionAtLeast(sessions: { size: number; pct: number }[], minPct: number, minimum: number, unit: string): GoalProgress {
+  return count(Math.max(0, ...sessions.filter((s) => s.pct >= minPct).map((s) => s.size)), minimum, unit);
+}
+const shareOf = (totals: Record<string, number>, states: string[], all: number) =>
+  pctOf(states.reduce((s, k) => s + (totals[k] ?? 0), 0), all);
+/** s'it sessions as (minutes, % in `states`), the share excluding transition. */
+const sitShares = (data: GoalDayData, states: string[]) => data.sessions.map((s) => {
+  const t = postureTotals([s]);
+  return { size: minutes(s.durationMs), pct: shareOf(t, states, t.all) };
+});
+/** s'trolls as (walking minutes, % of walking time in `states`). */
+const walkShares = (data: GoalDayData, states: string[]) => strollsOf(data).map((s) =>
+  ({ size: minutes(s.walkingMs), pct: pctOf(walkStateMs([s], states), s.walkingMs) }));
+/** s'quat sessions as (squats, % of squats in `forms`). */
+const squatShares = (data: GoalDayData, forms: string[]) => squatsOf(data).map((s) =>
+  ({ size: s.squatCount, pct: pctOf(squatFormTotal([s], forms), s.squatCount) }));
+
+// ── s'troll / s'quat helpers ───────────────────────────────────────────────
+const strollsOf = (data: GoalDayData) => data.strolls ?? [];
+const squatsOf = (data: GoalDayData) => data.squats ?? [];
+const walkedMs = (strolls: StrollSession[]) => strolls.reduce((s, x) => s + x.walkingMs, 0);
+const walkStateMs = (strolls: StrollSession[], states: string[]) =>
+  strolls.reduce((s, x) => s + states.reduce((t, k) => t + (x.stateTotals?.[k] ?? 0), 0), 0);
+const squatTotal = (squats: SquatSession[]) => squats.reduce((s, x) => s + x.squatCount, 0);
+const squatFormTotal = (squats: SquatSession[], forms: string[]) =>
+  squats.reduce((s, x) => s + forms.reduce((t, k) => t + (x.formCounts?.[k] ?? 0), 0), 0);
+
+/**
+ * Posture time per state across modes: s'it sessions' state totals and
+ * s'troll walking time per state. s'quat isn't included: it saves squats per
+ * form, not time. `all` is the six posture states, without "transition"
+ * (same as s'it goals).
+ */
+function overallTotals(data: GoalDayData): Record<string, number> & { all: number } {
+  const totals: Record<string, number> = {};
+  const add = (state: string, ms: number) => {
+    if (POSTURE_STATES.includes(state)) totals[state] = (totals[state] ?? 0) + ms;
+  };
+  for (const s of data.sessions) for (const k of POSTURE_STATES) add(k, s.stateTotals?.[k] ?? 0);
+  for (const s of strollsOf(data)) for (const k of POSTURE_STATES) add(k, s.stateTotals?.[k] ?? 0);
+  const all = POSTURE_STATES.reduce((sum, k) => sum + (totals[k] ?? 0), 0);
+  return Object.assign(totals, { all });
+}
+
+/** Modes with anything tracked today: a s'it session, s'troll walking, a squat. */
+function modesUsed(data: GoalDayData): number {
+  return Number(data.sessions.some((s) => s.durationMs > 0))
+    + Number(strollsOf(data).some((s) => s.walkingMs > 0))
+    + Number(squatTotal(squatsOf(data)) > 0);
+}
+
 
 export function evaluateRule(rule: string, data: GoalDayData): GoalProgress {
   const { kind, args } = parseRule(rule);
@@ -249,22 +325,12 @@ export function evaluateRule(rule: string, data: GoalDayData): GoalProgress {
     case "sc_score": return count(data.supScore ?? 50, a[0], "pts");
     case "sc_beat": return count(data.supScore ?? 50, (data.yesterdaySupScore ?? 50) + a[0], "pts");
     case "up_min": return count(minutes(postureTotals(data.sessions).upright ?? 0), a[0], "min upright");
-    case "up_pct": {
-      const t = postureTotals(data.sessions);
-      const pct = pctOf(t.upright ?? 0, t.all);
-      return { current: Math.floor(minutes(t.all)), target: a[1], unit: "min tracked", done: minutes(t.all) >= a[1] && pct >= a[0] };
-    }
-    case "up_sess": {
-      const best = data.sessions
-        .filter((s) => minutes(s.durationMs) >= a[1])
-        .map((s) => { const t = postureTotals([s]); return pctOf(t.upright ?? 0, t.all); })
-        .reduce((m, p) => Math.max(m, p), 0);
-      return count(best, a[0], "% upright");
-    }
-    case "sev_max": return shareRule(data, ["severe"], a[0], a[1]);
-    case "slo_max": return shareRule(data, ["slouched", "severe"], a[0], a[1]);
-    case "fwd_max": return shareRule(data, ["forward_lean"], a[0], a[1]);
-    case "tilt_max": return shareRule(data, ["tilted_left", "tilted_right"], a[0], a[1]);
+    // up_pct and up_sess are the same goal ("a s'it session of Y or more, X% or more upright").
+    case "up_pct": case "up_sess": return sessionAtLeast(sitShares(data, ["upright"]), a[0], a[1], "min");
+    case "sev_max": return sessionUnder(sitShares(data, ["severe"]), a[0], a[1], "min");
+    case "slo_max": return sessionUnder(sitShares(data, ["slouched", "severe"]), a[0], a[1], "min");
+    case "fwd_max": return sessionUnder(sitShares(data, ["forward_lean"]), a[0], a[1], "min");
+    case "tilt_max": return sessionUnder(sitShares(data, ["tilted_left", "tilted_right"]), a[0], a[1], "min");
 
     // ── desk mode ────────────────────────────────────────────────────────
     case "dk_total": return count(minutes(data.sessions.reduce((s, x) => s + x.durationMs, 0)), a[0], "min");
@@ -316,13 +382,76 @@ export function evaluateRule(rule: string, data: GoalDayData): GoalProgress {
     case "ex_desk": return count(workoutsAfterDesk(data).length, a[0], "workouts");
     case "ex_dmin": return count(sumValues(entries(workoutsAfterDesk(data)).filter((e) => e.unit === "minutes")), a[0], "min");
     case "ex_dreps": return count(sumValues(entries(workoutsAfterDesk(data)).filter((e) => e.unit === "reps")), a[0], "reps");
+
+    // ── s'troll ──────────────────────────────────────────────────────────
+    case "wk_total": return count(minutes(walkedMs(strollsOf(data))), a[0], "min walked");
+    case "wk_count": return count(strollsOf(data).filter((s) => minutes(s.walkingMs) >= a[1]).length, a[0], "s'trolls");
+    case "wk_long": return count(minutes(Math.max(0, ...strollsOf(data).map((s) => s.walkingMs))), a[0], "min walked");
+    case "wk_part": {
+      const part = args[0] as DayPart;
+      const best = Math.max(0, ...strollsOf(data).filter((s) => dayPartOf(s.startedAt) === part).map((s) => s.walkingMs));
+      return count(minutes(best), a[1], "min walked");
+    }
+    case "wk_ptotal": {
+      const part = args[0] as DayPart;
+      return count(minutes(walkedMs(strollsOf(data).filter((s) => dayPartOf(s.startedAt) === part))), a[1], "min walked");
+    }
+    case "wk_parts": {
+      const parts = new Set(strollsOf(data).filter((s) => minutes(s.walkingMs) >= a[1]).map((s) => dayPartOf(s.startedAt)).filter(Boolean));
+      return count(parts.size, a[0], "parts of the day");
+    }
+    case "wk_up": return count(minutes(walkStateMs(strollsOf(data), ["upright"])), a[0], "min upright");
+    case "wk_pct": return sessionAtLeast(walkShares(data, ["upright"]), a[0], a[1], "min walked");
+    case "wk_slo": return sessionUnder(walkShares(data, ["slouched", "severe"]), a[0], a[1], "min walked");
+    case "wk_sev": return sessionUnder(walkShares(data, ["severe"]), a[0], a[1], "min walked");
+    case "wk_fwd": return sessionUnder(walkShares(data, ["forward_lean"]), a[0], a[1], "min walked");
+    case "wk_tilt": return sessionUnder(walkShares(data, ["tilted_left", "tilted_right"]), a[0], a[1], "min walked");
+
+    // ── s'quat ───────────────────────────────────────────────────────────
+    case "sq_reps": return count(squatTotal(squatsOf(data)), a[0], "squats");
+    case "sq_sess": return count(squatsOf(data).filter((s) => s.squatCount >= a[1]).length, a[0], "sessions");
+    case "sq_set": return count(Math.max(0, ...squatsOf(data).map((s) => s.squatCount)), a[0], "squats");
+    case "sq_good": return count(squatFormTotal(squatsOf(data), ["upright"]), a[0], "upright squats");
+    // Parts of the day go by when each session started (like s'troll's).
+    case "sq_part": {
+      const part = args[0] as DayPart;
+      return count(squatTotal(squatsOf(data).filter((s) => dayPartOf(s.startedAt) === part)), a[1], "squats");
+    }
+    case "sq_parts": {
+      const perPart = new Map<DayPart, number>();
+      for (const s of squatsOf(data)) {
+        const part = dayPartOf(s.startedAt);
+        if (part) perPart.set(part, (perPart.get(part) ?? 0) + s.squatCount);
+      }
+      return count([...perPart.values()].filter((n) => n >= a[1]).length, a[0], "parts of the day");
+    }
+    case "sq_pct": return sessionAtLeast(squatShares(data, ["upright"]), a[0], a[1], "squats");
+    case "sq_slo": return sessionUnder(squatShares(data, ["slouched", "severe"]), a[0], a[1], "squats");
+    case "sq_fwd": return sessionUnder(squatShares(data, ["forward_lean"]), a[0], a[1], "squats");
+    case "sq_tilt": return sessionUnder(squatShares(data, ["tilted_left", "tilted_right"]), a[0], a[1], "squats");
+
+    // ── posture across modes ─────────────────────────────────────────────
+    case "all_min": return count(minutes(overallTotals(data).all), a[0], "min tracked");
+    case "all_up": return count(minutes(overallTotals(data).upright ?? 0), a[0], "min upright");
+    // One s'it session or one s'troll (walking time).
+    case "all_pct": return sessionAtLeast([...sitShares(data, ["upright"]), ...walkShares(data, ["upright"])], a[0], a[1], "min");
+    case "all_slo": case "all_sev": case "all_fwd": case "all_tilt": {
+      const states = { all_slo: ["slouched", "severe"], all_sev: ["severe"], all_fwd: ["forward_lean"],
+        all_tilt: ["tilted_left", "tilted_right"] }[kind];
+      return sessionUnder([...sitShares(data, states), ...walkShares(data, states)], a[0], a[1], "min");
+    }
+    case "all_modes": return count(modesUsed(data), a[0], "modes");
   }
   return { current: 0, target: 1, unit: "", done: false, blocked: "unknown goal" };
 }
 
 /** Which data a rule needs, so the hook only fetches what today's goals use. */
-export function ruleSources(rule: string): ("checkIns" | "sessions" | "daily" | "workouts")[] {
+export function ruleSources(rule: string): ("checkIns" | "sessions" | "daily" | "workouts" | "strolls" | "squats")[] {
   const { kind } = parseRule(rule);
+  if (kind.startsWith("wk_")) return ["strolls"];
+  if (kind.startsWith("sq_")) return ["squats"];
+  if (kind === "all_modes") return ["sessions", "strolls", "squats"];
+  if (kind.startsWith("all_")) return ["sessions", "strolls"];
   if (kind.startsWith("ci_")) return ["checkIns"];
   if (kind.startsWith("sc_")) return ["daily"];
   if (kind === "dk_beat") return ["sessions", "daily"];

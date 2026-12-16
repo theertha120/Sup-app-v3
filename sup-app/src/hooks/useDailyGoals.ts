@@ -1,9 +1,10 @@
 // Today's goal offers and picked goals for the signed-in user. Picked goals
 // complete themselves: their rules are checked against today's check-ins,
-// desk sessions and exercise logs (see goalRules.ts) on every focus of the
-// host screen, when the app returns to the foreground, every minute while
-// focused, and right after a pick. A new day, or a first s'pot session (which
-// adds the sitting section), shows up on the next focus.
+// s'it, s'troll and s'quat sessions and exercise
+// logs (see goalRules.ts) on every focus of the host screen, when the app
+// returns to the foreground, every minute while focused, and right after a
+// pick. A new day, or a first s'pot session (which adds the s'it, s'troll and
+// s'quat sections), shows up on the next focus.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import * as Notifications from "expo-notifications";
@@ -28,8 +29,10 @@ import {
 import {
   fetchCheckInSettings,
   fetchCheckInsForDay,
-  fetchCompletedSessionsForDay,
+  fetchSessionsForDay,
+  fetchStrollsForDay,
   fetchGoalsForDay,
+  fetchSquatSessionsForDay,
   fetchWorkoutsForDay,
   hasLoggedPostureSession,
   markGoalsCompleted,
@@ -46,7 +49,7 @@ type Source = ReturnType<typeof ruleSources>[number];
 async function fetchDayData(userId: string, dateKey: string, goals: DailyGoal[]) {
   const needed = new Set<Source>(goals.flatMap((g) => ruleSources(g.goal_id)));
   const data: GoalDayData = {
-    checkIns: [], sessions: [], workouts: [],
+    checkIns: [], sessions: [], workouts: [], strolls: [], squats: [],
     supScore: null, yesterdaySupScore: null, yesterdayDeskMs: null,
   };
   const failed = new Set<Source>();
@@ -59,8 +62,10 @@ async function fetchDayData(userId: string, dateKey: string, goals: DailyGoal[])
     }));
   };
   run("checkIns", async () => { data.checkIns = await fetchCheckInsForDay(userId, dateKey); });
-  run("sessions", async () => { data.sessions = await fetchCompletedSessionsForDay(userId, dateKey); });
+  run("sessions", async () => { data.sessions = await fetchSessionsForDay(userId, dateKey); });
   run("workouts", async () => { data.workouts = await fetchWorkoutsForDay(userId, dateKey); });
+  run("strolls", async () => { data.strolls = await fetchStrollsForDay(userId, dateKey); });
+  run("squats", async () => { data.squats = await fetchSquatSessionsForDay(userId, dateKey); });
   run("daily", async () => {
     const pair = await fetchDailyPosturePair(userId, dateKey);
     data.supScore = pair.today?.supScore ?? null;

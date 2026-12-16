@@ -15,6 +15,7 @@ import React, { useRef, useState } from "react";
 import { colours } from "@/theme/colours";
 import { useTutorial, type TutorialStep } from "@/src/contexts/TutorialContext";
 import { InfoButton, InfoModal, type InfoModalEntry } from "@/src/components/ui/InfoModal";
+import SquatIcon from "@/src/components/ui/SquatIcon";
 import type { DailyGoalsState } from "@/src/hooks/useDailyGoals";
 import type { GoalDifficulty, GoalSection } from "@/src/lib/goals/dailyGoals";
 import type { GoalProgress } from "@/src/lib/goals/goalRules";
@@ -28,11 +29,25 @@ export const DIFFICULTY_COLOURS: Record<GoalDifficulty, string> = {
   hard: "#EC555E",
 };
 
-export const SECTION_META: Record<GoalSection, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
+// One section per tracking mode (same names and icons as the desk tab's mode
+// tabs); `mode` is the line next to its header in "pick your goals". Posture
+// gets POSTURE_ALL_MODES instead when the mode sections are shown.
+export const SECTION_META: Record<GoalSection, { label: string; icon?: keyof typeof Ionicons.glyphMap; mode?: string }> = {
   posture: { label: "posture", icon: "body-outline" },
   exercise: { label: "exercise", icon: "barbell-outline" },
-  sitting: { label: "sitting", icon: "desktop-outline" },
+  sitting: { label: "s'it", icon: "desktop-outline", mode: "sitting, tracked in s'it mode" },
+  stroll: { label: "s'troll", icon: "walk-outline", mode: "walking, tracked in s'troll mode" },
+  squat: { label: "s'quat", mode: "squats, tracked in s'quat mode" },
 };
+
+/** Posture's line for s'pot users, whose posture goals also cover every mode together. */
+export const POSTURE_ALL_MODES = "check-ins and your overall posture";
+
+/** A section's icon; s'quat uses the desk tab's custom squat figure. */
+export function SectionIcon({ section, size, color }: { section: GoalSection; size: number; color: string }) {
+  const icon = SECTION_META[section].icon;
+  return icon ? <Ionicons name={icon} size={size} color={color} /> : <SquatIcon size={size} color={color} />;
+}
 
 // "?" explainers, shared with DailySummary's completed card and the history screen.
 export const GOAL_INFO: Record<"todaysGoals" | "completedGoals", InfoModalEntry> = {
@@ -40,20 +55,23 @@ export const GOAL_INFO: Record<"todaysGoals" | "completedGoals", InfoModalEntry>
     title: "today's goals",
     body:
       "every day you get 3 new goals in each section: one easy, one medium and one hard.\n\n" +
-      "• sections: posture and exercise for everyone. sitting (desk mode time) is added once you've tracked a s'pot session.\n" +
+      "• sections: posture and exercise for everyone. once you've tracked a s'pot session, you also get one section per mode: s'it (sitting), s'troll (walking) and s'quat (squats).\n" +
       "• goals are picked at random from our goal list, and stay the same all day. new ones arrive at midnight (your phone's time).\n" +
       "• in \"pick your goals\", tap + to add as many as you like, from any section and difficulty. tap an added goal again (or its ✕) to remove it.\n" +
       "• your added goals show under \"your goals\" with your progress. there's nothing to tick: each goal completes itself once the app sees you've done it.\n" +
-      "• posture goals use your responses to check-ins (tapping \"yuh\" or opening one counts; \"nuh\" and \"ugh\" don't). check-ins only arrive while the app is open, during your active hours. hardware users also get s'core and posture goals from desk mode. you only get check-in goals your notification and reminder settings can deliver.\n" +
+      "• posture goals use your responses to check-ins (tapping \"yuh\" or opening one counts; \"nuh\" and \"ugh\" don't). check-ins only arrive while the app is open, during your active hours. s'pot users also get goals for their posture in s'it and s'troll together (time tracked, time upright, and how much was slouched, leaning or tilted), and for how many modes they used (s'quat counts there). you only get check-in goals your notification and reminder settings can deliver.\n" +
       "• exercise goals use workouts you log for today in exercise.\n" +
-      "• sitting goals use your desk mode sessions, once each session has ended.\n" +
+      "• s'it goals use your s'it sessions (time, and how upright you sat), and update while a session is running.\n" +
+      "• s'troll goals use your walking time and walking posture in s'troll, and update while a s'troll is running.\n" +
+      "• s'quat goals use the squats s'quat counts, and each squat's back form. they count as soon as each squat is done, and morning / afternoon / evening goals go by when the s'quat session started.\n" +
+      "• posture goals with a % (\"under x%\", \"x% or more upright\") need one session that reaches the length (or number of squats) while its % still meets the goal. one session missing it doesn't stop another from counting.\n" +
       "• goals that aren't done by midnight are cleared.",
   },
   completedGoals: {
     title: "completed goals",
     body:
       "every goal you complete is saved here, under the day you picked it for.\n\n" +
-      "• goals complete themselves: the app checks your check-ins, workouts and desk sessions against each goal you picked.\n" +
+      "• goals complete themselves: the app checks your check-ins, workouts, s'it and s'troll sessions and s'quat squats against each goal you picked.\n" +
       "• today's completed goals also show in \"s'goals completed\" in today's data.\n" +
       "• goals you picked but didn't complete that day aren't kept.\n" +
       "• your history is saved to your account, so it stays when you sign out or change phones.",
@@ -148,6 +166,7 @@ export default function DailyGoals({ state, onTipLayout }: {
   const { tutorialStep } = useTutorial();
   const [showInfo, setShowInfo] = useState(false);
   const pickedById = new Map(goals.map((g) => [g.goal_id, g]));
+  const hasModeSections = sections.some((s) => s.section === "sitting");
   // The history tip sits below the "your goals" card; scrolling to the tip
   // alone left the history link above the screen, so scroll to the link.
   const goalsCardYRef = useRef(0);
@@ -245,8 +264,14 @@ export default function DailyGoals({ state, onTipLayout }: {
           sections.map(({ section, offers }) => (
             <View key={section} style={styles.group}>
               <View style={styles.groupHeader}>
-                <Ionicons name={SECTION_META[section].icon} size={14} color={PRIMARY_TEXT} style={styles.groupIcon} />
+                <View style={styles.groupIcon}>
+                  <SectionIcon section={section} size={14} color={PRIMARY_TEXT} />
+                </View>
                 <Text style={styles.groupLabel}>{SECTION_META[section].label}</Text>
+                {(() => {
+                  const line = section === "posture" && hasModeSections ? POSTURE_ALL_MODES : SECTION_META[section].mode;
+                  return line ? <Text style={styles.groupMode} numberOfLines={1}>{"\u00b7 "}{line}</Text> : null;
+                })()}
               </View>
               {offers.length === 0 ? (
                 <Text style={styles.emptyText}>
@@ -453,6 +478,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: PRIMARY_TEXT,
     opacity: 0.75,
+  },
+  groupMode: {
+    flexShrink: 1,
+    fontFamily: "Agrandir-Regular",
+    fontSize: 11,
+    color: PRIMARY_TEXT,
+    opacity: 0.6,
   },
   groupList: {
     borderRadius: 14,

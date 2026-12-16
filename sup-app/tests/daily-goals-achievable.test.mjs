@@ -6,6 +6,10 @@
 //   workouts   — pass the Exercise form's own validateWorkout()
 //   sessions   — fit inside the day without overlapping; the s'core is the
 //                real formula (docs/score-methodology.md) over those sessions
+//   s'trolls   — fit inside the day without overlapping s'it or each other;
+//                walking time per state never exceeds walking time
+//   s'quat     — reps inside the day, at least 2 seconds apart and no closer
+//                than their own duration, in sessions that don't overlap
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTs } from './helpers/harness.mjs';
@@ -139,6 +143,55 @@ function exerciseWitness(kind, args) {
   return null;
 }
 
+const walk = (startMin, walkMin, totals) => ({
+  startedAt: at(startMin), endedAt: at(startMin + walkMin), walkingMs: walkMin * MIN, stateTotals: totals ?? { upright: walkMin * MIN },
+});
+/** Strolls of `walkMin` minutes, one after another (5-minute gaps) from `startMin`. */
+const walks = (n, walkMin, startMin = 6 * 60) => Array.from({ length: n }, (_, i) => walk(startMin + i * (walkMin + 5), walkMin));
+
+function strollWitness(kind, args) {
+  const a = args.map(Number);
+  const startOf = (part) => DAY_PARTS[part].start;
+  switch (kind) {
+    case 'wk_total': case 'wk_long': case 'wk_up': return { strolls: [walk(6 * 60, a[0])] };
+    case 'wk_count': return { strolls: walks(a[0], a[1]) };
+    case 'wk_part': case 'wk_ptotal': return { strolls: [walk(startOf(args[0]), a[1])] };
+    case 'wk_parts': return { strolls: PARTS.slice(0, a[0]).map((p) => walk(startOf(p), a[1])) };
+    case 'wk_pct': case 'wk_slo': case 'wk_sev': case 'wk_fwd': case 'wk_tilt': return { strolls: [walk(9 * 60, a[1])] };
+  }
+  return null;
+}
+
+/** One s'quat session starting at `startMin` with `n` squats, all in `form`. */
+const squatsAt = (startMin, n, form = 'upright') => ({ startedAt: at(startMin), squatCount: n, formCounts: { [form]: n } });
+
+/** All-mode posture goals: an upright s'it session is enough, except "use N modes". */
+function overallWitness(kind, args) {
+  const a = args.map(Number);
+  switch (kind) {
+    case 'all_min': case 'all_up': return withScore([upright(6 * 60, a[0])]);
+    case 'all_pct': case 'all_slo': case 'all_sev': case 'all_fwd': case 'all_tilt': return withScore([upright(6 * 60, a[1])]);
+    case 'all_modes': {
+      const modes = { sessions: [upright(9 * 60, 10)], strolls: [walk(12 * 60, 10)], squats: [squatsAt(18 * 60, 5)] };
+      if (a[0] < 3) delete modes.squats;
+      return modes;
+    }
+  }
+  return null;
+}
+function squatWitness(kind, args) {
+  const a = args.map(Number);
+  const startOf = (part) => DAY_PARTS[part].start;
+  switch (kind) {
+    case 'sq_reps': case 'sq_set': case 'sq_good': return { squats: [squatsAt(9 * 60, a[0])] };
+    case 'sq_sess': return { squats: Array.from({ length: a[0] }, (_, i) => squatsAt(9 * 60 + i * 30, a[1])) };
+    case 'sq_part': return { squats: [squatsAt(startOf(args[0]), a[1])] };
+    case 'sq_parts': return { squats: PARTS.slice(0, a[0]).map((p) => squatsAt(startOf(p), a[1])) };
+    case 'sq_pct': case 'sq_slo': case 'sq_fwd': case 'sq_tilt': return { squats: [squatsAt(9 * 60, a[1])] };
+  }
+  return null;
+}
+
 function assertRealistic(data) {
   for (const w of data.workouts ?? []) {
     assert.equal(validateWorkout(w, DATE), null, `workout fails the Exercise form: ${JSON.stringify(w.exercises)}`);
@@ -147,6 +200,24 @@ function assertRealistic(data) {
   for (let i = 0; i < sessions.length; i++) {
     assert.ok(sessions[i].startedAt >= at(0) && sessions[i].startedAt < at(24 * 60), 'session starts outside the day');
     if (i > 0) assert.ok(sessions[i].startedAt >= sessions[i - 1].endedAt, 'sessions overlap');
+  }
+  // One mode at a time: s'trolls can't overlap each other or a s'it session.
+  const tracked = [...sessions, ...(data.strolls ?? [])].sort((x, y) => x.startedAt - y.startedAt);
+  for (let i = 0; i < tracked.length; i++) {
+    assert.ok(tracked[i].startedAt >= at(0) && tracked[i].endedAt <= at(25 * 60), 's\'troll outside the day');
+    if (i > 0) assert.ok(tracked[i].startedAt >= tracked[i - 1].endedAt, 'modes overlap');
+  }
+  for (const s of data.strolls ?? []) {
+    const stateMs = Object.values(s.stateTotals ?? {}).reduce((t, v) => t + v, 0);
+    assert.ok(stateMs <= s.walkingMs && s.walkingMs <= s.endedAt - s.startedAt, 'more posture time than walking time');
+  }
+  // s'quat sessions: inside the day, at most one squat every 2 seconds before the next one starts.
+  const squats = [...(data.squats ?? [])].sort((x, y) => x.startedAt - y.startedAt);
+  for (let i = 0; i < squats.length; i++) {
+    const q = squats[i];
+    assert.ok(q.startedAt >= at(0) && q.startedAt < at(24 * 60), 's\'quat session starts outside the day');
+    assert.equal(Object.values(q.formCounts).reduce((a, b) => a + b, 0), q.squatCount, 'form counts don\'t add up to the squats');
+    if (i > 0) assert.ok(q.startedAt - squats[i - 1].startedAt >= squats[i - 1].squatCount * 2000, 's\'quat sessions overlap');
   }
 }
 
@@ -161,7 +232,7 @@ function contextsFor(rule) {
   return [base];
 }
 
-const blank = { checkIns: [], sessions: [], workouts: [], supScore: null, yesterdaySupScore: null, yesterdayDeskMs: null };
+const blank = { checkIns: [], sessions: [], workouts: [], strolls: [], squats: [], supScore: null, yesterdaySupScore: null, yesterdayDeskMs: null };
 
 test('every goal can be completed with real app data by every user it can be offered to', () => {
   let checked = 0;
@@ -173,7 +244,10 @@ test('every goal can be completed with real app data by every user it can be off
           for (const ctx of contextsFor(rule)) {
             if (!ruleFeasible(rule, ctx)) continue;
             const patch = kind.startsWith('ci_') ? checkInWitness(kind, args, ctx)
-              : kind.startsWith('ex_') ? exerciseWitness(kind, args) : sessionWitness(kind, args, ctx);
+              : kind.startsWith('ex_') ? exerciseWitness(kind, args)
+              : kind.startsWith('wk_') ? strollWitness(kind, args)
+              : kind.startsWith('sq_') ? squatWitness(kind, args)
+              : kind.startsWith('all_') ? overallWitness(kind, args) : sessionWitness(kind, args, ctx);
             assert.ok(patch, `no witness for ${rule}`);
             const data = { ...blank, ...patch };
             assertRealistic(data);
@@ -185,7 +259,7 @@ test('every goal can be completed with real app data by every user it can be off
       }
     }
   }
-  assert.ok(checked > 8_000, `only ${checked} goal/user combinations checked`); // 8,853 today
+  assert.ok(checked > 9_000, `only ${checked} goal/user combinations checked`); // 9,153 today
 });
 
 test('goals that can never be done for a user are not offered to them', () => {
