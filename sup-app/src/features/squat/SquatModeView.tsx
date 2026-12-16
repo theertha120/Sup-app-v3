@@ -33,6 +33,7 @@ export default function SquatModeView({ onStart }: {
       {!canStart && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
     </> : <PressFeedback style={styles.button} onPress={() => router.push('/sensor-setup')}><Text style={styles.buttonText}>calibrate s’quat in s’pot setup</Text></PressFeedback>}
     {!running && !!r?.cycles.length && <SquatSessionSummary cycles={r.cycles}/>}
+    {!!squat.syncError && <Text style={styles.note}>{squat.syncError}</Text>}
     {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
   </View>;
 }

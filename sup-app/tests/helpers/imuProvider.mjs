@@ -11,7 +11,7 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
   const { react, mount } = miniReact();
   const calls = { start: [], end: [], snapshot: [], rebuild: [], xp: [], alerts: [], dismissed: [], cancelReconnect: [], confirmReconnect: [],
     tracking: [], watchdog: [], orphaned: [],
-    strollStart: [], strollSnapshot: [], strollEnd: [], strollRebuild: [] };
+    strollStart: [], strollSnapshot: [], strollEnd: [], strollRebuild: [], squatSave: [], squatRebuild: [] };
   let strollSeq = 0;
   let sessionSeq = 0;
   const ble = { callbacks: null };
@@ -39,11 +39,11 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
     endStroll: async (id, agg, endedAt) => { calls.strollEnd.push({ id, agg: structuredClone(agg), endedAt }); },
     rebuildStrollDaily: async (uid, dateKey) => { calls.strollRebuild.push([uid, dateKey]); },
   };
-  let appStateListener = null;
+  const appStateListeners = new Set();
   const mod = loadTs('src/contexts/IMUContext.tsx', {
     mocks: {
       react,
-      'react-native': { AppState: { currentState: 'active', addEventListener: (_e, cb) => { appStateListener = cb; return { remove() {} }; } } },
+      'react-native': { AppState: { currentState: 'active', addEventListener: (_e, cb) => { appStateListeners.add(cb); return { remove() { appStateListeners.delete(cb); } }; } } },
       '../components/ui/BrandAlert': { BrandAlert: 'BrandAlert' },
       '@react-native-async-storage/async-storage': storage,
       'react-native-ble-plx': {},
@@ -51,6 +51,10 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
       './AuthContext': { useAuth: () => ({ userId }) },
       '../services/posture/postureSyncService': postureSync,
       '../services/posture/strollSyncService': strollSync,
+      './squatSyncService': {
+        saveSquatSession: async snapshot => { calls.squatSave.push(structuredClone(snapshot)); },
+        rebuildSquatDaily: async snapshot => { calls.squatRebuild.push(structuredClone(snapshot)); },
+      },
       '../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },
       '../lib/sentry': { sentryBreadcrumb() {}, captureError() {} },
       // Android foreground service (v2 background service work)
@@ -95,6 +99,6 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
   };
 
   return { mod, ctx, alert, rerender, clock, calls, storage, onData, onUnexpected, connected, dropped, packets, stream,
-    background: () => appStateListener?.('background'), active: () => appStateListener?.('active') };
+    background: () => { for (const listener of [...appStateListeners]) listener('background'); }, active: () => { for (const listener of [...appStateListeners]) listener('active'); } };
 }
 

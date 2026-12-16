@@ -1,6 +1,6 @@
 # s’quat: angle-based prototype
 
-This first version adds a third mode in the second tab and an independent guided calibration in s’pot setup. It uses the current roll/pitch readings, without a squat-depth requirement. Counts are labelled **movement cycles**, because bends and sit-to-stands can produce similar torso motion. It does not measure knee angle, hip height, or validate squat depth.
+This first version adds a third mode in the second tab and an independent guided calibration in s’pot setup. It uses the current roll/pitch readings, without a squat-depth requirement. The UI labels counts as squats; bends and sit-to-stands can still produce similar torso motion. It does not measure knee angle, hip height, or validate squat depth.
 
 ## Try it on a phone
 
@@ -12,7 +12,7 @@ This first version adds a third mode in the second tab and an independent guided
 6. Lower slowly, reverse direction, and return to standing. Test five cycles, shallow movements, forward bends, and sit-to-stands separately. Record which movements are counted.
 7. End s’quat to see the count and a compact back-form percentage summary. Completed reps are saved locally after each rep, so reopening the app restores the latest recorded session without resuming tracking. Starting another session resets the live count; its first completed rep replaces the saved summary. Calibration is saved separately.
 
-Keep the app in the foreground. Backgrounding, disconnection, or a packet gap discards the incomplete attempt. After reconnecting, make a fresh down-and-up movement; an interrupted movement does not count. This prototype does not write squat sessions to Supabase, award XP, or run a background Live Activity.
+Keep the app in the foreground. Backgrounding, disconnection, or a packet gap discards the incomplete attempt. After reconnecting, make a fresh down-and-up movement; an interrupted movement does not count. Signed-in sessions sync to Supabase. Squat sessions do not yet award XP or run a background Live Activity.
 
 ## Detection and illustration
 
@@ -22,6 +22,26 @@ Keep the app in the foreground. Backgrounding, disconnection, or a packet gap di
 - The figure uses the existing SVG posture poses with animated hip, knee, arm, and trunk geometry. The measured movement range maps torso excursion to an illustrative lowering amount; it has no role as a minimum counting threshold and is not a depth target. Leg positions are not measured.
 - Back form reuses the existing seven internal states, including `transition`. Its reference blends from captured standing posture toward the captured comfortable-squat posture as the torso moves. Forward and right form captures made in the squat establish orientation signs. Each cycle’s summary uses its most time-weighted state. These are inherited posture labels, not a validated squat-form assessment.
 - No gyroscope or acceleration data is used yet. Use labelled recordings to tune the model before presenting counts as validated squat reps.
+
+## Supabase sync
+
+The schema is recorded in `supabase/migrations/202612160001_squat_sessions.sql`, matching the tables created manually in SQL Editor. No new database changes are required if that SQL has already been run. The migration can also be applied to an empty project or those existing tables.
+
+- Start allocates a UUID and writes a `squat_sessions` row. The UUID is persisted before uploading; retries upsert the same row.
+- A completed rep, 20 seconds of live readings, backgrounding/disconnection, and End trigger snapshots. Local recovery snapshots also save every 5 seconds of live readings. Tracked duration includes standing/rest while both sensors stream in the foreground, but excludes background/disconnected gaps.
+- `form_counts` holds rep counts for the seven internal posture states. It is not time spent in each state. Percentages are computed from these counts.
+- Each successful session save is followed by a rebuild of `squat_daily` from all sessions that started on the same phone-local day, including partial progress in running sessions. Daily totals are recomputed rather than incremented. Start-day bounds are stored with the queued session so an offline retry after travel uses its original day.
+- Unsent snapshots are retained in `sup_squat_outbox_v1:<userId>` and retried every 20 seconds while the app runs and at the next launch/sign-in. Session and daily writes must both succeed before a completed entry is removed. Writes from this phone are serialized; newer totals cannot be overwritten by an older in-flight snapshot.
+- After a process restart, a previously active session is closed at its last locally recorded packet and uploaded; it does not resume tracking or add closed-app time. The last-session summary remains available locally.
+- Guest sessions remain local. Queues and writes are scoped to their original signed-in owner. Offline retries do not claim another user's or a guest's sessions.
+
+Phone verification before merging:
+
+1. Start s’quat while signed in. In Supabase Table Editor, confirm one `squat_sessions` row for your user with `is_completed_session = false`.
+2. Perform three detected squats, then End. Confirm the same row has `squat_count = 3`, `is_completed_session = true`, and form counts totaling three.
+3. Confirm `squat_daily` contains the same totals for the start day. Repeat a session: the daily row should combine both sessions, not duplicate snapshots.
+4. Disable internet (keep Bluetooth connected), perform and end another session, then restore internet. Within a retry interval, confirm one additional session and the correct daily totals. Repeat after fully closing/reopening the app while offline.
+5. Background the app or disconnect a sensor for 30 seconds mid-session. Resume, then End. Confirm the gap did not add 30 seconds to tracked duration.
 
 ## Validation
 
