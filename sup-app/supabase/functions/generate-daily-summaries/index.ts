@@ -27,6 +27,23 @@ interface PostureRow {
   total_desk_ms: number;
 }
 
+/** stroll_daily: one row per local day of s'troll (walk mode). state_totals is walking time per state. */
+interface StrollRow {
+  date: string;
+  state_totals: StateTotals;
+  walking_ms: number;
+  standing_ms: number;
+  session_count: number;
+}
+
+/** squat_daily: one row per local day of s'quat. form_counts is squats per back form, not time. */
+interface SquatRow {
+  date: string;
+  session_count: number;
+  squat_count: number;
+  form_counts: StateTotals & { transition?: number };
+}
+
 interface UserProfile {
   id: string;
   daily_run: string | null;                 // "HH:00" in the user's LOCAL time, e.g. "08:00"
@@ -85,53 +102,122 @@ const STATE_COST: Partial<Record<keyof StateTotals, number>> = {
 const mins = (ms?: number) => Math.round((ms ?? 0) / 60000);
 const pct = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);
 
-function buildPrompt(rows: PostureRow[], today: string): string {
-  const days = [...rows].sort((a, b) => a.date.localeCompare(b.date));
+// s'quat forms can also be "transition" (no single clear posture during the squat).
+const FORM_LABEL: Record<keyof SquatRow["form_counts"], string> = {
+  ...STATE_LABEL,
+  transition: "between positions",
+};
 
-  const dayLines = days
-    .map((r) => {
-      const t = r.state_totals ?? {};
-      const total = r.total_desk_ms ?? 0;
-      const parts = (Object.keys(STATE_LABEL) as (keyof StateTotals)[])
-        .filter((k) => (t[k] ?? 0) > 0)
-        .map((k) => `${STATE_LABEL[k]} ${mins(t[k])} min (${pct(t[k] ?? 0, total)}%)`)
-        .join(", ");
-      const weekday = new Date(`${r.date}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
-      return `- ${weekday} ${r.date}: tracked ${mins(total)} min, ${r.xp ?? 0} XP. ${parts || "no posture breakdown"}`;
+const STATE_KEYS = Object.keys(STATE_LABEL) as (keyof StateTotals)[];
+const FORM_KEYS = Object.keys(FORM_LABEL) as (keyof SquatRow["form_counts"])[];
+
+/** "good alignment 30 min (75%), slouched 10 min (25%)" — time per state as a share of `totalMs`. */
+function timeBreakdown(t: StateTotals | null | undefined, totalMs: number): string {
+  return STATE_KEYS
+    .filter((k) => (t?.[k] ?? 0) > 0)
+    .map((k) => `${STATE_LABEL[k]} ${mins(t?.[k])} min (${pct(t?.[k] ?? 0, totalMs)}%)`)
+    .join(", ");
+}
+
+/** "good alignment 75%, slouched 25%" — biggest first, as a share of `total`. */
+function shareList(t: Record<string, number | undefined>, keys: string[], labels: Record<string, string>, total: number): string {
+  return keys
+    .filter((k) => (t[k] ?? 0) > 0)
+    .sort((a, b) => (t[b] ?? 0) - (t[a] ?? 0))
+    .map((k) => `${labels[k]} ${pct(t[k] ?? 0, total)}%`)
+    .join(", ");
+}
+
+function addTotals(into: Record<string, number>, t: Record<string, number | undefined> | null | undefined, keys: string[]) {
+  for (const k of keys) into[k] = (into[k] ?? 0) + (t?.[k] ?? 0);
+}
+
+/** "good alignment went from 60% on 2026-11-08 to 75% on 2026-11-12", or null with under 2 days. */
+function trend<R extends { date: string }>(rows: R[], share: (r: R) => number, what: string): string | null {
+  if (rows.length < 2) return null;
+  const first = rows[0], last = rows[rows.length - 1];
+  return `${what} went from ${share(first)}% on ${first.date} to ${share(last)}% on ${last.date}`;
+}
+
+const weekdayOf = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+
+function buildPrompt(rows: PostureRow[], today: string, strollRows: StrollRow[] = [], squatRows: SquatRow[] = []): string {
+  const byDate = <R extends { date: string }>(list: R[]) => [...list].sort((a, b) => a.date.localeCompare(b.date));
+  const days = byDate(rows);
+  const strolls = byDate(strollRows);
+  const squats = byDate(squatRows);
+  const postureOn = new Map(days.map((r) => [r.date, r]));
+  const strollOn = new Map(strolls.map((r) => [r.date, r]));
+  const squatOn = new Map(squats.map((r) => [r.date, r]));
+  const allDates = [...new Set([...postureOn.keys(), ...strollOn.keys(), ...squatOn.keys()])].sort();
+
+  // Only tracked time / squats say anything about posture; days with just a
+  // check-in or workout also have a posture_daily row (with XP) but 0 minutes.
+  const sitDays = days.filter((r) => (r.total_desk_ms ?? 0) > 0);
+  const walkDays = strolls.filter((r) => (r.walking_ms ?? 0) > 0);
+  const squatDays = squats.filter((r) => (r.squat_count ?? 0) > 0);
+  const trackedDates = new Set([...sitDays, ...walkDays, ...squatDays].map((r) => r.date));
+
+  const dayLines = allDates
+    .map((date) => {
+      const parts: string[] = [];
+      const p = postureOn.get(date);
+      const w = strollOn.get(date);
+      const q = squatOn.get(date);
+      // The day's XP (all modes, check-ins, workouts and goals) lives on posture_daily;
+      // a day without that row has no XP recorded, so it isn't shown as 0.
+      if (p) parts.push(`${p.xp ?? 0} XP.`);
+      const xpParts = parts.length;
+      if ((p?.total_desk_ms ?? 0) > 0) {
+        parts.push(`s'it: ${mins(p!.total_desk_ms)} min, ${timeBreakdown(p!.state_totals, p!.total_desk_ms) || "no posture breakdown"}.`);
+      }
+      if ((w?.walking_ms ?? 0) > 0) {
+        const n = w!.session_count ?? 0;
+        parts.push(`s'troll: ${n} ${n === 1 ? "walk" : "walks"}, ${mins(w!.walking_ms)} min walking, ${timeBreakdown(w!.state_totals, w!.walking_ms) || "no posture breakdown"}.`);
+      }
+      if ((q?.squat_count ?? 0) > 0) {
+        const n = q!.session_count ?? 0;
+        parts.push(`s'quat: ${q!.squat_count} squats in ${n} ${n === 1 ? "session" : "sessions"}, ${shareList(q!.form_counts ?? {}, FORM_KEYS, FORM_LABEL, q!.squat_count) || "no form breakdown"}.`);
+      }
+      if (parts.length === xpParts) parts.push("no tracking (check-ins, workouts or goals only).");
+      return `- ${weekdayOf(date)} ${date}: ${parts.join(" ")}`;
     })
     .join("\n");
 
   // Week-level totals so the model doesn't have to sum across days itself
-  const weekTotals: StateTotals = {};
-  let weekMs = 0;
-  for (const r of days) {
-    weekMs += r.total_desk_ms ?? 0;
-    for (const k of Object.keys(STATE_LABEL) as (keyof StateTotals)[]) {
-      weekTotals[k] = (weekTotals[k] ?? 0) + (r.state_totals?.[k] ?? 0);
-    }
-  }
-  const weekBreakdown = (Object.keys(STATE_LABEL) as (keyof StateTotals)[])
-    .filter((k) => (weekTotals[k] ?? 0) > 0)
-    .sort((a, b) => (weekTotals[b] ?? 0) - (weekTotals[a] ?? 0))
-    .map((k) => `${STATE_LABEL[k]} ${pct(weekTotals[k] ?? 0, weekMs)}%`)
-    .join(", ");
+  const sitTotals: Record<string, number> = {};
+  let sitMs = 0;
+  for (const r of days) { sitMs += r.total_desk_ms ?? 0; addTotals(sitTotals, r.state_totals, STATE_KEYS); }
+  const walkTotals: Record<string, number> = {};
+  let walkMs = 0, walkCount = 0;
+  for (const r of strolls) { walkMs += r.walking_ms ?? 0; walkCount += r.session_count ?? 0; addTotals(walkTotals, r.state_totals, STATE_KEYS); }
+  const formTotals: Record<string, number> = {};
+  let squatCount = 0, squatSessions = 0;
+  for (const r of squats) { squatCount += r.squat_count ?? 0; squatSessions += r.session_count ?? 0; addTotals(formTotals, r.form_counts, FORM_KEYS); }
 
+  // Which habit cost the most: sitting and walking time, weighted like CPL.
+  // s'quat records squats, not time, so its most common fault is listed on its own.
   const drag = (Object.keys(STATE_COST) as (keyof StateTotals)[])
-    .map((k) => ({ k, cost: (weekTotals[k] ?? 0) * (STATE_COST[k] ?? 0) }))
+    .flatMap((k) => [
+      { k, mode: "s'it", cost: (sitTotals[k] ?? 0) * (STATE_COST[k] ?? 0) },
+      { k, mode: "s'troll", cost: (walkTotals[k] ?? 0) * (STATE_COST[k] ?? 0) },
+    ])
     .filter((d) => d.cost > 0)
     .sort((a, b) => b.cost - a.cost)[0];
+  const squatFault = FORM_KEYS
+    .filter((k) => k !== "upright" && (formTotals[k] ?? 0) > 0)
+    .sort((a, b) => (formTotals[b] ?? 0) - (formTotals[a] ?? 0))[0];
 
-  // Trend: good-alignment share on the earliest vs most recent tracked day
-  // Only days with tracked session time say anything about posture; days with
-  // just a check-in or workout now also have a row (with XP) but 0 minutes.
-  const tracked = days.filter((r) => (r.total_desk_ms ?? 0) > 0);
-  const uprightShare = (r: PostureRow) => pct(r.state_totals?.upright ?? 0, r.total_desk_ms ?? 0);
-  const first = tracked[0];
-  const last = tracked[tracked.length - 1];
+  // Trend: good-alignment share on the earliest vs most recent day of each mode
   // [s'up s'core — RETIRED] trend used to end with "; s'up s'core went from ${first.sup_score} to ${last.sup_score}"
-  const trendLine = tracked.length >= 2
-    ? `good alignment went from ${uprightShare(first)}% on ${first.date} to ${uprightShare(last)}% on ${last.date}; XP went from ${first.xp ?? 0} to ${last.xp ?? 0}`
-    : "only one tracked day, no trend yet";
+  const sitTrend = trend(sitDays, (r) => pct(r.state_totals?.upright ?? 0, r.total_desk_ms ?? 0), "s'it good alignment");
+  const walkTrend = trend(walkDays, (r) => pct(r.state_totals?.upright ?? 0, r.walking_ms ?? 0), "s'troll good alignment");
+  const squatTrend = trend(squatDays, (r) => pct(r.form_counts?.upright ?? 0, r.squat_count ?? 0), "upright squats");
+  const xpDays = days.filter((r) => trackedDates.has(r.date));
+  const xpTrend = xpDays.length >= 2 ? `XP went from ${xpDays[0].xp ?? 0} to ${xpDays[xpDays.length - 1].xp ?? 0}` : null;
+  const trends = [sitTrend, walkTrend, squatTrend, xpTrend].filter(Boolean);
+  const trendLine = trackedDates.size >= 2 && trends.length ? trends.join("; ") : "only one tracked day, no trend yet";
 
   // [s'up s'core — RETIRED] best/weakest day used to be by sup_score.
   const byXp = [...days].sort((a, b) => (b.xp ?? 0) - (a.xp ?? 0));
@@ -139,40 +225,54 @@ function buildPrompt(rows: PostureRow[], today: string): string {
     ? `most XP ${byXp[0].date} (${byXp[0].xp ?? 0} XP), least XP ${byXp[byXp.length - 1].date} (${byXp[byXp.length - 1].xp ?? 0} XP)`
     : "n/a";
 
+  const modeLines = [
+    sitMs > 0
+      ? `- s'it (sitting): ${mins(sitMs)} min on ${sitDays.length} ${sitDays.length === 1 ? "day" : "days"}; share of sitting time: ${shareList(sitTotals, STATE_KEYS, STATE_LABEL, sitMs) || "no breakdown"}`
+      : "- s'it (sitting): not used this week",
+    walkMs > 0
+      ? `- s'troll (walking): ${walkCount} ${walkCount === 1 ? "walk" : "walks"}, ${mins(walkMs)} min walking on ${walkDays.length} ${walkDays.length === 1 ? "day" : "days"}; share of walking time: ${shareList(walkTotals, STATE_KEYS, STATE_LABEL, walkMs) || "no breakdown"}`
+      : "- s'troll (walking): not used this week",
+    squatCount > 0
+      ? `- s'quat (squats): ${squatCount} squats in ${squatSessions} ${squatSessions === 1 ? "session" : "sessions"} on ${squatDays.length} ${squatDays.length === 1 ? "day" : "days"}; share of squats by back form: ${shareList(formTotals, FORM_KEYS, FORM_LABEL, squatCount) || "no breakdown"}${squatFault ? `; most common squat fault: ${FORM_LABEL[squatFault]}` : ""}`
+      : "- s'quat (squats): not used this week",
+  ].join("\n");
+
   return `
-You are s'kipper, the friendly posture coach in the s'up posture tracking app. It is the morning of ${today}. You are writing the user's daily insight, shown on their home screen, based on their last 7 days of desk tracking.
+You are s'kipper, the friendly posture coach in the s'up posture tracking app. It is the morning of ${today}. You are writing the user's daily insight, shown on their home screen, based on their last 7 days of tracking in s'up's three modes: s'it (sitting at a desk), s'troll (walking) and s'quat (squats).
 
 How s'up reads posture (two s'pots: between the shoulder blades and on the lower back):
 - good alignment: spine neutral, the goal state.
-- forward lean: back straight but hinged toward the screen. fix: move the screen or keyboard closer, or sit back against the chair.
-- slouched: upper back rounding. fix: sit tall, imagine a thread pulling the crown of the head up, set a check-in every 20 minutes.
-- severe slouch: deep rounding, the worst posture state. fix: change position as soon as it happens, raise the screen to eye level.
-- tilting left / right: weight on one side, often from an armrest, a mouse reach or crossed legs. fix: sit evenly on both sit bones, bring the mouse closer, uncross legs.
-- XP rewards showing up, not posture quality: each day earns 5 XP per full 10 minutes tracked (up to 150), 10 XP for logging a posture check-in and 10 XP for logging exercise. posture quality is shown by the percentages below, not by XP.
+- forward lean: back straight but hinged forward. sitting fix: move the screen or keyboard closer, or sit back against the chair. walking fix: look ahead rather than down at the phone or the ground.
+- slouched: upper back rounding. sitting fix: sit tall, imagine a thread pulling the crown of the head up, set a check-in every 20 minutes. walking fix: relax the shoulders down and back and let the arms swing.
+- severe slouch: deep rounding, the worst posture state. sitting fix: change position as soon as it happens, raise the screen to eye level. walking fix: slow down and reset to standing tall before carrying on.
+- tilting left / right: weight on one side. sitting fix: sit evenly on both sit bones, bring the mouse closer, uncross legs. walking fix: carry bags on both sides or switch shoulders.
+- s'troll posture is measured only while walking; time standing still is left out. its percentages are shares of walking time.
+- s'quat gives each squat the back form it spent most of that squat in, so its percentages are shares of squats, not time. squat fixes: for forward lean, keep the chest up and sit the hips back as if onto a chair; for slouching, brace the core and only go as low as the back stays straight; for tilting, set the feet shoulder-width apart with weight even on both feet.
+- XP rewards showing up, not posture quality: each day earns 5 XP per full 10 minutes tracked in s'it, s'troll and s'quat added together (up to 150), 10 XP for logging a posture check-in, 10 XP for logging exercise, and XP for completed daily goals. posture quality is shown by the percentages below, not by XP.
 
 Last 7 days (oldest first, days with no activity are missing):
 ${dayLines}
 
 Week at a glance:
-- days tracked: ${tracked.length} of 7
-- total tracked: ${mins(weekMs)} min
-- share of tracked time: ${weekBreakdown || "no breakdown"}
-- habit costing the most: ${drag ? STATE_LABEL[drag.k] : "none"}
+- days tracked in any mode: ${trackedDates.size} of 7
+${modeLines}
+- habit costing the most (sitting and walking time): ${drag ? `${STATE_LABEL[drag.k]}, mostly in ${drag.mode}` : "none"}
 - trend: ${trendLine}
 - ${bestWorst}
 
 Respond in EXACTLY this format with no other text:
-Answer 1: <the daily insight, 2-3 sentences, in this order: (1) one thing they did well this week, backed by a specific number or a day, (2) the one habit holding them back most, backed by a number, (3) one concrete action for today, taken from the fixes above and tailored to their pattern (for example if tilting dominates, suggest the mouse or armrest fix; if slouching dominates, suggest a specific target like moving their good alignment share up by 10 points today). if the trend is improving, say so; if it is slipping, say so kindly.>
-Answer 2: <a factual note for s'kipper to use during today's sessions, 2-3 plain sentences: the week's good alignment percentage and trend direction, the main problem habit with its percentage, typical daily tracking time, and finish with "today's focus:" followed by the single action from answer 1. no style rules apply to this answer, just be precise.>
+Answer 1: <the daily insight, 2-3 sentences, in this order: (1) one thing they did well this week in any mode, backed by a specific number or a day, (2) the one habit holding them back most, naming the mode it shows up in and backed by a number, (3) one concrete action for today in that mode, taken from that mode's fixes above and tailored to their pattern (for example if tilting dominates while sitting, suggest the mouse or armrest fix; if forward lean dominates while walking, suggest looking ahead; if slouching dominates while sitting, suggest a specific target like moving their good alignment share up by 10 points today). if a trend is improving, say so; if it is slipping, say so kindly.>
+Answer 2: <a factual note for s'kipper to use during today's s'it (sitting) sessions, 2-3 plain sentences: the week's s'it good alignment percentage and trend direction, the main s'it problem habit with its percentage and typical daily s'it time (or that s'it wasn't used this week), one short clause on s'troll or s'quat if they were used, and finish with "today's focus:" followed by the single action from answer 1. no style rules apply to this answer, just be precise.>
 
 Style rules for Answer 1:
-- lowercase only, except proper nouns and the standalone word "I", which is always capitalized.
+- lowercase only, except proper nouns and the standalone word "I", which is always capitalized. write the mode names exactly as s'it, s'troll and s'quat.
 - no em dashes, no bullet points, no headers, no emojis.
 - talk to the user as "you". warm and encouraging, but honest about what the data shows.
 - quote real numbers, rounded naturally. refer to days by weekday or "yesterday" rather than raw dates.
-- never make medical claims or mention pain, injury, discs, ligaments or diagnosis.
+- only talk about modes the user used this week; don't push a mode they haven't tried.
+- never make medical claims or mention pain, injury, discs, ligaments, knees or diagnosis.
 - no generic filler like "posture is important" or "keep up the good work" without saying what work.
-- if there is only one tracked day or very little data (under 15 minutes total), keep it short and focus on encouraging a longer tracked session today.
+- if there is only one tracked day or very little data (under 15 minutes of sitting and walking and under 10 squats in total), keep it short and focus on encouraging a longer session today.
   `.trim();
 }
 
@@ -287,20 +387,40 @@ async function processUser(
     dates.push(d.toISOString().slice(0, 10));
   }
 
-  const { data: rows, error } = await supabase
-    .from("posture_daily")
-    .select("date, state_totals, xp, total_desk_ms") // [s'up s'core — RETIRED] was: sup_score
-    .eq("user_id", userId)
-    .in("date", dates)
-    .order("date", { ascending: false });
+  // One daily row per mode: s'it (posture_daily, which also holds the day's XP),
+  // s'troll (stroll_daily) and s'quat (squat_daily).
+  const [posture, strolls, squats] = await Promise.all([
+    supabase
+      .from("posture_daily")
+      .select("date, state_totals, xp, total_desk_ms") // [s'up s'core — RETIRED] was: sup_score
+      .eq("user_id", userId)
+      .in("date", dates)
+      .order("date", { ascending: false }),
+    supabase
+      .from("stroll_daily")
+      .select("date, state_totals, walking_ms, standing_ms, session_count")
+      .eq("user_id", userId)
+      .in("date", dates),
+    supabase
+      .from("squat_daily")
+      .select("date, session_count, squat_count, form_counts")
+      .eq("user_id", userId)
+      .in("date", dates),
+  ]);
 
-  if (error) {
-    console.error(`[${userId}] posture_daily fetch:`, error.message);
-    return "error";
+  // A failed read fails this user rather than writing an insight that leaves a mode out.
+  for (const [table, result] of [["posture_daily", posture], ["stroll_daily", strolls], ["squat_daily", squats]] as const) {
+    if (result.error) {
+      console.error(`[${userId}] ${table} fetch:`, result.error.message);
+      return "error";
+    }
   }
-  if (!rows?.length) return "skipped";
+  const rows = (posture.data ?? []) as PostureRow[];
+  const strollRows = (strolls.data ?? []) as StrollRow[];
+  const squatRows = (squats.data ?? []) as SquatRow[];
+  if (!rows.length && !strollRows.length && !squatRows.length) return "skipped";
 
-  const raw = await callClaude(buildPrompt(rows as PostureRow[], today));
+  const raw = await callClaude(buildPrompt(rows, today, strollRows, squatRows));
   const { insight, concisedSummary } = parseResponse(raw);
 
   const { error: upsertError } = await supabase
