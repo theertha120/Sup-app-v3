@@ -3,8 +3,13 @@
 Community opens a daily view with five entries and the viewer's own rank. Rankings are by XP earned in the period (day or week), which replaced the s'up s'core; see [xp.md](xp.md).
 The full leaderboard requests 50 entries per page. View caches are account-local
 and shared between both screens. After login (when online) the leaderboard provider
-prefetches the Community summary (everyone and friends, day, five entries) so both
-toggles open from cache; other periods are fetched only when a screen asks for them.
+prefetches, for everyone and friends, the Community summary (day, five entries) and
+the full leaderboard's Week view (week, 50 entries), so they open from cache. Week
+is the slowest view (it adds up seven days for everyone), which is why it's
+preloaded. Full-leaderboard Day reuses the day summary and loads the rest behind it.
+If an update (for example the sign-in XP sync) arrives while a preload is still in
+flight, the preload is read again rather than dropped, so the screen doesn't open
+empty.
 Local avatar reads and profile updates are independent of ranking requests.
 Views revalidate after one minute when focused, on app resume, and after relevant
 realtime events. Realtime is subscribed only while Community is focused; polling

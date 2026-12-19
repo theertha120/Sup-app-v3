@@ -16,8 +16,18 @@ import { getLocalSupsona, subscribeToProfileUpdates } from "../services/user/pro
 import type { LeaderboardEntry, LeaderboardPeriod } from "../services/social/leaderboardPeriodService";
 export type { LeaderboardScope } from "../services/social/leaderboardData";
 
-/** Must match what app/(tabs)/leaderboard.tsx requests on first open. */
-const SUMMARY_PREFETCH = { scopes: ["everyone", "friends"], period: "day", size: 5 } as const;
+/**
+ * Loaded right after login so these open from cache:
+ *  - day / 5:   the Community tab's summary (app/(tabs)/leaderboard.tsx)
+ *  - week / 50: the full leaderboard's Week view (app/leaderboard-full.tsx),
+ *               its slowest view since it adds up 7 days for everyone.
+ * Full-leaderboard Day reuses the day summary and loads the rest behind it.
+ */
+const LOGIN_PREFETCH = [
+  { period: "day", size: 5 },
+  { period: "week", size: LEADERBOARD_PAGE_SIZE },
+] as const;
+const PREFETCH_SCOPES = ["everyone", "friends"] as const;
 
 function useAccountBoard() {
   const { userId, isAuthenticated } = useAuth();
@@ -26,10 +36,10 @@ function useAccountBoard() {
   const store = useMemo(() => userId && isAuthenticated
     ? new LeaderboardStore(createLeaderboardSource(userId), () => render((n) => n + 1), Date.now, { reportError: (error) => captureError(error, "community-leaderboard") }) : null, [userId, isAuthenticated]);
   useEffect(() => { store?.activate(); return () => store?.dispose(); }, [store]);
-  // Warm the Community tab's summary (Everyone and Friends) right after login so
-  // both toggles open instantly. Same queries as the tab's
-  // useLeaderboard(scope, "day", 5), so the tab reuses these results (or joins
-  // a request that's still in flight).
+  // Warm the Community summary and the Week board (Everyone and Friends) right
+  // after login so they open instantly. Same queries as the screens'
+  // useLeaderboard calls, so they reuse these results (or join a request
+  // that's still in flight).
   useEffect(() => {
     if (!store) return;
     let cancelled = false;
@@ -41,8 +51,8 @@ function useAccountBoard() {
       .then((online) => {
         if (cancelled || !online) return;
         const dateKey = toLocalDateKey();
-        for (const scope of SUMMARY_PREFETCH.scopes) {
-          void store.ensure({ scope, period: SUMMARY_PREFETCH.period, dateKey }, SUMMARY_PREFETCH.size);
+        for (const { period, size } of LOGIN_PREFETCH) {
+          for (const scope of PREFETCH_SCOPES) void store.ensure({ scope, period, dateKey }, size);
         }
       });
     return () => { cancelled = true; };
@@ -74,7 +84,7 @@ function useAccountBoard() {
 }
 const LeaderboardContext = createContext<ReturnType<typeof useAccountBoard> | undefined>(undefined);
 
-/** Login creates a cache and warms the daily summary; other periods load when a screen asks. */
+/** Login creates a cache and warms the daily summary and the Week board; anything else loads when a screen asks. */
 export function LeaderboardProvider({ children }: { children: ReactNode }) {
   const value = useAccountBoard();
   return <LeaderboardContext.Provider value={value}>{children}</LeaderboardContext.Provider>;
