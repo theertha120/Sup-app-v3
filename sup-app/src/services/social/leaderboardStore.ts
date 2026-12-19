@@ -66,6 +66,7 @@ export class LeaderboardStore {
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => { controller.abort(); reject(new Error("Leaderboard request timed out")); }, this.options.timeoutMs ?? 15_000);
     });
+    let stored = false;
     const operation = Promise.resolve().then(async () => {
       const page = await this.source(query, offset, limit, replace && current.updatedAt !== null || this.invalidated.has(key), controller.signal);
       if (controller.signal.aborted || revision !== this.revision) return;
@@ -77,6 +78,7 @@ export class LeaderboardStore {
       }
       this.invalidated.delete(key);
       this.update(query, { ...page, entries: replace ? page.entries : [...current.entries, ...page.entries], updatedAt: replace ? this.now() : current.updatedAt });
+      stored = true;
     });
     const request = Promise.race([operation, deadline]).catch((error) => {
       this.update(query, { error: "couldn’t update the leaderboard — tap refresh to try again." });
@@ -86,8 +88,12 @@ export class LeaderboardStore {
       this.requests.delete(key);
       this.update(query, { pending: false, loadingMore: false });
       // A save during an in-flight read needs a second read, not that old result.
-      const count = this.activeCount(query);
-      if (this.active && revision !== this.revision && count) return this.ensure(query, count, true);
+      // Screens on show reread what they display. A read nobody is watching yet
+      // (the login preload) is reread too when its result was thrown away —
+      // otherwise the screen would open to an empty board.
+      if (!this.active || revision === this.revision) return;
+      const reread = this.activeCount(query) || (stored ? 0 : count);
+      if (reread) return this.ensure(query, reread, true);
     });
     this.requests.set(key, request);
     await request;

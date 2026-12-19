@@ -160,7 +160,7 @@ test('s\'troll and s\'quat days are read for the same 7 days and added to the pr
   assert.match(prompt, /- s'troll \(walking\): 3 walks, 40 min walking on 2 days; share of walking time: good alignment 75%, forward lean 25%/);
   assert.match(prompt, /- s'quat \(squats\): 20 squats in 2 sessions on 1 day; share of squats by back form: good alignment 75%, forward lean 20%, between positions 5%; most common squat fault: forward lean/);
   assert.match(prompt, /s'troll good alignment went from 60% on 2026-11-10 to 90% on 2026-11-12/);
-  assert.match(prompt, /5 XP per full 10 minutes tracked in s'it, s'troll and s'quat added together/);
+  assert.match(prompt, /5 XP per full 10 minutes of s'it and s'troll added together, plus 5 XP per full 15 s'quats \(sessions share a cap of 150\)/);
   assert.doesNotMatch(prompt, /doesn't earn XP/);
 });
 

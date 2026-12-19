@@ -288,6 +288,48 @@ test('updates received during a request queue a fresh read rather than publishin
   stop();
 });
 
+test('a login preload thrown away by an update is read again, so the screen doesn’t open empty', async () => {
+  let resolve;
+  let calls = 0;
+  const page = (i) => ({ entries: [entry(i)], ownEntry: null, total: 1, friendCount: 0 });
+  const store = new LeaderboardStore(() => ++calls === 1 ? new Promise((done) => { resolve = done; }) : Promise.resolve(page(1)), () => {});
+  const request = store.ensure(query, 5); // nobody is watching yet, like the login preload
+  await Promise.resolve();
+  store.invalidate(); // e.g. the sign-in XP sync changed someone's XP
+  resolve(page(0));
+  await request;
+  assert.equal(calls, 2, 'the discarded result is replaced by a fresh read');
+  assert.equal(store.get(query).entries[0].user.id, 'u1');
+  assert.notEqual(store.get(query).updatedAt, null, 'the board is ready before any screen opens');
+});
+
+test('login preloads the Community summary and the Week board, for Everyone and Friends', async () => {
+  const { loadTs, miniReact, flush } = await import('./helpers/harness.mjs');
+  const { react, mount } = miniReact();
+  const requested = [];
+  const mod = loadTs('src/contexts/LeaderboardContext.tsx', { mocks: {
+    react,
+    'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-network': { getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }) },
+    'expo-router': { useFocusEffect: () => {} },
+    './AuthContext': { useAuth: () => ({ userId: 'me', isAuthenticated: true }) },
+    '../lib/sentry': { captureError() {} },
+    '../lib/supabase': { supabase: {} },
+    '../services/social/leaderboardPageService': { createLeaderboardSource: () => async (q, offset, limit) => {
+      requested.push(`${q.scope}:${q.period}:${offset}:${limit}`);
+      return { entries: [], ownEntry: null, total: 0, friendCount: 0 };
+    } },
+    '../services/social/friendService': { subscribeToFriendChanges: () => () => {} },
+    '../services/xp/xpService': { subscribeToXpChanges: () => () => {} },
+    '../services/user/profileService': { getLocalSupsona: async () => null, subscribeToProfileUpdates: () => () => {} },
+  } });
+  mount(() => mod.LeaderboardProvider({ children: null })).render();
+  await flush();
+  assert.deepEqual(requested.sort(), [
+    'everyone:day:0:5', 'everyone:week:0:50', 'friends:day:0:5', 'friends:week:0:50',
+  ]);
+});
+
 test('offscreen changes invalidate the cache without fetching until return', async () => {
   const { store, calls } = fixture();
   await store.ensure(query, 5);
