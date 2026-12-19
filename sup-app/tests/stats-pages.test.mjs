@@ -14,7 +14,7 @@ function pagesFor(history, range, today = new Date(2026, 10, 13, 15, 0)) {
   const clock = fakeClock(today.getTime());
   const { buildPages } = extractDeclarations('app/(tabs)/stats.tsx', [
     'fmt', 'fmtFull', 'getPageCountFromRows', 'toDateKey', 'DAY_LABELS', 'emptyStateTotals',
-    'accumulateStateTotals', 'periodScoreOf', 'sessionMinsOf', 'buildPages',
+    'accumulateStateTotals', 'periodScoreOf', 'modeMinsOf', 'sumModeMins', 'sessionMinsOf', 'buildPages',
   ], { Date: clock.Date, toLocalDateKey, supScoreForRows });
   return buildPages(history, range);
 }
@@ -113,4 +113,19 @@ test('a day with no row shows no data rather than a zero score', () => {
   const [page] = pagesFor([], 'week');
   assert.ok(page.hasData.every((h) => h === false));
   assert.equal(page.periodScore, null);
+});
+
+test('each s’ession bar carries its minutes per mode, adding up to the bar', () => {
+  const history = [
+    { ...row('2026-11-12', 10), strollMs: 15 * MIN },
+    { date: '2026-11-13', totalDeskMs: null, totalMinutes: null, xp: 0, stateTotals: null, squatMs: 4 * MIN },
+  ];
+  const [week] = pagesFor(history, 'week');
+  assert.deepEqual(week.sessionModes[5], { sit: 10, stroll: 15, squat: 0 });
+  assert.deepEqual(week.sessionModes[6], { sit: 0, stroll: 0, squat: 4 });
+  assert.equal(week.sessionMins[5], 25);
+  const [month] = pagesFor(history, 'month');
+  assert.deepEqual(month.sessionModes[1], { sit: 10, stroll: 15, squat: 4 }, '12th and 13th are both in wk 2');
+  const [year] = pagesFor(history, 'year');
+  assert.deepEqual(year.sessionModes[10], { sit: 10, stroll: 15, squat: 4 });
 });

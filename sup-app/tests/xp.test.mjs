@@ -388,7 +388,12 @@ test('a failing listener is reported and doesn’t stop the others', async () =>
 
 // ─── Stats' posture history reloads when XP changes ──────────────────────────
 
-function history({ userId = 'user-a' } = {}) {
+// The real merge helpers, with only the network read faked.
+const modeTimeModule = loadTs('src/services/posture/modeTimeService.ts', {
+  mocks: { '@/src/lib/supabase': fakeSupabase().module },
+});
+
+function history({ userId = 'user-a', modeTime = new Map() } = {}) {
   const hooks = miniReact();
   const auth = { userId, isAuthenticated: true };
   const listeners = new Set();
@@ -401,6 +406,7 @@ function history({ userId = 'user-a' } = {}) {
       './AuthContext': { useAuth: () => auth },
       '../lib/sentry': fakeSentry().module,
       '@/src/services/posture/postureSyncService': { fetchAllPostureRows: (id) => { fetches.push(id); return respond(id); } },
+      '@/src/services/posture/modeTimeService': { ...modeTimeModule, fetchModeTimeByDate: async () => modeTime },
       '@/src/services/xp/xpService': { subscribeToXpChanges: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } },
     },
   });
@@ -434,6 +440,21 @@ test('an XP change during the first load (sign-in backfill) triggers one more lo
   assert.equal(h.fetches.length, 1, 'no overlapping requests');
   release([{ date: '2026-11-18', xp: 0 }]); await h.render();
   assert.equal(h.fetches.length, 2, 'exactly one follow-up load');
+});
+
+test('Stats’ history adds s’troll and s’quat time to each day, including days with no s’it', async () => {
+  const h = history({ modeTime: new Map([
+    ['2026-11-17', { strollMs: 20 * 60_000, squatMs: 0 }],
+    ['2026-11-18', { strollMs: 5 * 60_000, squatMs: 3 * 60_000 }],
+  ]) });
+  await h.render();
+  const rows = h.value().rows;
+  assert.deepEqual(rows.map((r) => r.date), ['2026-11-17', '2026-11-18'], 'oldest first');
+  assert.equal(rows[0].strollMs, 20 * 60_000);
+  assert.equal(rows[0].totalDeskMs, null, 'a s’troll-only day has no s’it time');
+  assert.equal(rows[0].xp, 0);
+  assert.equal(rows[1].xp, 10, 'the posture_daily row keeps its own fields');
+  assert.equal(rows[1].squatMs, 3 * 60_000);
 });
 
 test('signing out stops listening for XP changes', async () => {

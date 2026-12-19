@@ -15,11 +15,12 @@ import {
   fetchAllPostureRows,
   type PosturePageRow,
 } from "@/src/services/posture/postureSyncService";
+import { fetchModeTimeByDate, historyWithModeTime } from "@/src/services/posture/modeTimeService";
 import { subscribeToXpChanges } from "@/src/services/xp/xpService";
 
 
 interface PostureHistorySnapshot {
-  /** The signed-in user's posture_daily rows, oldest first. */
+  /** The signed-in user's posture_daily rows, oldest first, with s'troll / s'quat time added (and days that only had those). */
   rows: PosturePageRow[];
   /** Local date the snapshot was taken on, so we can spot a day rollover. */
   dateKey: string;
@@ -85,7 +86,11 @@ export function PostureHistoryProvider({ children }: { children: ReactNode }) {
       setError(null);
 
       try {
-        const rows = await fetchAllPostureRows(requestUserId);
+        const [postureRows, modeTime] = await Promise.all([
+          fetchAllPostureRows(requestUserId),
+          fetchModeTimeByDate(requestUserId),
+        ]);
+        const rows = historyWithModeTime(postureRows, modeTime);
 
         // Dropped if the user signed out or switched while this was in flight.
         if (activeUserRef.current !== requestUserId) return;

@@ -35,6 +35,10 @@ export interface DailyPostureRow {
   /** XP earned that day (docs/xp.md). This is what the app now shows as the day's score. */
   xp: number;
   stateTotals: StateTotals | null;
+  /** s'troll time that day (stroll_daily), when added by modeTimeService. totalDeskMs stays s'it-only. */
+  strollMs?: number;
+  /** s'quat time that day (squat_daily), when added by modeTimeService. */
+  squatMs?: number;
 }
 
 export interface DailyPosturePair {

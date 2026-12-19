@@ -53,14 +53,40 @@ test('a dropped s’pot replaces the posture line with a reconnect warning', () 
     "⚠️ a s'pot disconnected — open s'up to reconnect");
 });
 
-test("s'troll text shows walking form or standing still, and no XP", () => {
+test("s'troll text shows walking form or standing still, with XP so far like s'it", () => {
   const { mod } = component();
   assert.deepEqual(mod.buildSessionLiveContent({ durationMs: 12 * MIN, state: 'upright', activity: 'walking', mode: 'walk', bothConnected: true }),
-    { title: "s'troll in progress · 12min", body: '🟢 walking · good alignment' });
+    { title: "s'troll in progress · 12min", body: '🟢 walking · good alignment · 5 xp so far' });
   assert.equal(mod.buildSessionLiveContent({ durationMs: 0, state: null, activity: 'standing_still', mode: 'walk', bothConnected: true }).body,
-    '⏸️ standing still');
+    '⏸️ standing still · 0 xp so far');
   assert.equal(mod.buildSessionLiveContent({ durationMs: 0, state: null, mode: 'walk', bothConnected: true }).body,
-    'reading your movement…');
+    'reading your movement… · 0 xp so far');
+});
+
+test("s'quat text shows form, reps and XP so far (5 xp per 15 s'quats)", () => {
+  const { mod } = component();
+  assert.deepEqual(mod.buildSessionLiveContent({ durationMs: 4 * MIN, state: 'upright', mode: 'squat', squatReps: 18, bothConnected: true }),
+    { title: "s'quat in progress · 4min", body: "🟢 good alignment · 18 s'quats · 5 xp so far" });
+  assert.equal(mod.buildSessionLiveContent({ durationMs: 0, state: null, mode: 'squat', squatReps: 1, bothConnected: true }).body,
+    "reading your form… · 1 s'quat · 0 xp so far");
+  assert.equal(mod.buildSessionLiveContent({ durationMs: 0, state: 'upright', mode: 'squat', squatReps: 3, bothConnected: false }).body,
+    "⚠️ a s'pot disconnected — open s'up to reconnect");
+});
+
+test("a s'quat session gets the same live notification, timed from when the mode started", () => {
+  const c = component();
+  c.render();
+  c.imu.activeMode = 'squat'; c.imu.squat = { reading: null }; c.render(); c.clock.advance(0);
+  assert.deepEqual(c.updates.at(-1), { title: "s'quat in progress · 0min", body: "reading your form… · 0 s'quats · 0 xp so far" });
+  assert.deepEqual(c.starts.at(-1), START);
+  c.clock.set(START + 3 * MIN);
+  c.imu.squat = { reading: { form: 'slouched', cycles: Array.from({ length: 15 }, (_, i) => ({ number: i + 1 })) } }; c.render(); c.clock.advance(0);
+  assert.equal(c.updates.at(-1).title, "s'quat in progress · 3min");
+  assert.match(c.updates.at(-1).body, /15 s'quats · 5 xp so far/);
+  c.imu.activeMode = 'desk'; c.render();
+  const sent = c.updates.length;
+  c.clock.advance(10_000);
+  assert.equal(c.updates.length, sent, 'nothing after the mode ends');
 });
 
 // ─── Updating the foreground service's notification ──────────────────────────
