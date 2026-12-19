@@ -248,7 +248,7 @@ How s'up reads posture (two s'pots: between the shoulder blades and on the lower
 - tilting left / right: weight on one side. sitting fix: sit evenly on both sit bones, bring the mouse closer, uncross legs. walking fix: carry bags on both sides or switch shoulders.
 - s'troll posture is measured only while walking; time standing still is left out. its percentages are shares of walking time.
 - s'quat gives each squat the back form it spent most of that squat in, so its percentages are shares of squats, not time. squat fixes: for forward lean, keep the chest up and sit the hips back as if onto a chair; for slouching, brace the core and only go as low as the back stays straight; for tilting, set the feet shoulder-width apart with weight even on both feet.
-- XP rewards showing up, not posture quality: each day earns 5 XP per full 10 minutes tracked in s'it, s'troll and s'quat added together (up to 150), 10 XP for logging a posture check-in, 10 XP for logging exercise, and XP for completed daily goals. posture quality is shown by the percentages below, not by XP.
+- XP rewards showing up, not posture quality: each day earns 5 XP per full 10 minutes of s'it and s'troll added together, plus 5 XP per full 15 s'quats (sessions share a cap of 150), 10 XP for logging a posture check-in, 10 XP for logging exercise, and XP for completed daily goals. posture quality is shown by the percentages below, not by XP.
 
 Last 7 days (oldest first, days with no activity are missing):
 ${dayLines}
