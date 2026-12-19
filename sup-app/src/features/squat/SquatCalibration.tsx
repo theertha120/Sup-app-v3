@@ -39,12 +39,12 @@ export function capturedSquatRows(records: SquatCaptures, index: number): Captur
   ];
   return [{ label: index < 4 ? 'back angle from squat reference' : 'side angle from squat reference', value: degrees(Math.abs(index < 4 ? values.sagittal : values.lateral)) }];
 }
-export default function SquatCalibration() {
+/** The guided s'quat calibration pop-up — opened from s'pot setup and from the desk page's s'quat tab. */
+export function SquatCalibrationFlow({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { squat, activeMode, bothConnected, topSensor, bottomSensor } = useIMUContext();
-  const [visible, setVisible] = useState(false);
   const { cancelCapture } = squat;
   useEffect(() => () => cancelCapture(), [cancelCapture]);
-  const close = () => { cancelCapture(); setVisible(false); };
+  const close = () => { cancelCapture(); onClose(); };
   const canRead = bothConnected && squat.available;
   const prerequisite = calibrationPrerequisite(squat.captures, squat.step);
   const warning = activeMode !== null ? 'end your current session before calibrating.'
@@ -70,6 +70,16 @@ export default function SquatCalibration() {
       liveHint = movement ? 'from your standing reference · not a depth measurement' : zero ? 'from your comfortable squat reference' : 'capture step 2 for a squat reference';
     }
   }
+  return <SquatCalibrationModal visible={visible} onClose={close} steps={SQUAT_CALIBRATION_VIEWS}
+      selected={squat.step} onSelect={squat.selectStep}
+      results={squat.captures.map((record,index) => record ? { capturedAt: record.capturedAt, rows: capturedSquatRows(squat.captures,index) } : null)}
+      onCapture={() => squat.captureStep(squat.step)} onRestart={squat.restartCalibration}
+      capturing={squat.capturing} countdown={squat.countdown} canCapture={!!canCapture}
+      warning={warning} error={squat.error} liveRows={liveRows} liveHint={liveHint} complete={squat.complete} />;
+}
+export default function SquatCalibration() {
+  const { squat } = useIMUContext();
+  const [visible, setVisible] = useState(false);
   return <View style={s.body}>
     <Text style={s.description}>7-step calibration: your standing reference, back-form positions in a comfortable squat, and your squat movement, so s’up can follow you lowering and rising.</Text>
     <View style={s.overview}>
@@ -85,12 +95,7 @@ export default function SquatCalibration() {
       <Ionicons name="sync-outline" size={16} color={squat.complete ? '#fff' : colours.primary} />
       <Text style={[s.buttonText, squat.complete && { color: '#fff' }]}>{squat.complete ? 'review / re-calibrate' : 'calibrate now'}</Text></PressFeedback>
     {squat.baseline && <Text style={s.note}>✓ calibrated {new Date(squat.baseline.capturedAt).toLocaleString()}</Text>}
-    <SquatCalibrationModal visible={visible} onClose={close} steps={SQUAT_CALIBRATION_VIEWS}
-      selected={squat.step} onSelect={squat.selectStep}
-      results={squat.captures.map((record,index) => record ? { capturedAt: record.capturedAt, rows: capturedSquatRows(squat.captures,index) } : null)}
-      onCapture={() => squat.captureStep(squat.step)} onRestart={squat.restartCalibration}
-      capturing={squat.capturing} countdown={squat.countdown} canCapture={!!canCapture}
-      warning={warning} error={squat.error} liveRows={liveRows} liveHint={liveHint} complete={squat.complete} />
+    <SquatCalibrationFlow visible={visible} onClose={() => setVisible(false)} />
   </View>;
 }
 const s = StyleSheet.create({

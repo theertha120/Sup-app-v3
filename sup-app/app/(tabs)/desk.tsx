@@ -7,7 +7,6 @@ import {
   Platform, Modal, Dimensions, Image,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
 import { colours } from "../../theme/colours";
 import { useFonts } from "expo-font";
 import Svg, { Defs, RadialGradient, Stop, Ellipse } from "react-native-svg";
@@ -23,6 +22,8 @@ import { DeskPostureState } from "../../src/components/desk/mockDeskPostureData"
 import { useIMUContext } from "../../src/contexts/IMUContext";
 import { MOVEMENT_NUDGE } from "../../src/lib/imuParser";
 import CalibrationModal from "../../src/components/modals/CalibrationModal";
+import WalkCalibrationModal from "../../src/components/modals/WalkCalibrationModal";
+import { SquatCalibrationFlow } from "../../src/features/squat/SquatCalibration";
 import { formatDuration, StateTimeMap } from "../../src/hooks/useSessionStats";
 import { aiProvider } from "../../src/services/ai";
 import { supabase } from "../../src/lib/supabase";
@@ -310,7 +311,7 @@ function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => vo
 
   const description =
     !bothConnected ? "connect both s'pots to begin."
-    : !walkBaseline ? "calibrate s'troll in s'pot setup to start."
+    : !walkBaseline ? "tap 'calibration needed' above to calibrate s'troll."
     : activeMode && activeMode !== "walk" ? "another mode is running. tap 'switch to s'troll' to end it and start walking."
     : !running ? "tap 'start s'troll' to start tracking your walking posture."
     : !walkPosture ? "getting a read on your movement…"
@@ -353,14 +354,21 @@ function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => vo
         )}
       </View>
     )}
-    {bothConnected && !walkBaseline && (
-      <View style={s.actionRow}>
-        <PressFeedback style={s.updateBtn} onPress={() => router.push("/sensor-setup")}>
-          <Text style={s.updateBtnText}>calibrate s'troll</Text>
-        </PressFeedback>
-      </View>
-    )}
     </>
+  );
+}
+
+// Same banner on every mode tab: opens that mode's calibration pop-up in place.
+function CalibrationBanner({ modeName, onPress }: { modeName: string; onPress: () => void }) {
+  return (
+    <PressFeedback style={s.calibrateBanner} onPress={onPress}>
+      <Ionicons name="warning-outline" size={18} color="#E65100" />
+      <View style={{ flex: 1 }}>
+        <Text style={s.calibrateBannerTitle}>calibration needed</Text>
+        <Text style={s.calibrateBannerSub}>calibrate {modeName} to start tracking</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color="#E65100" />
+    </PressFeedback>
   );
 }
 
@@ -445,6 +453,7 @@ export default function DeskScreen() {
     sessionStartTimeMs,
     endSessionKeepConnected, startNewSession,
     activeMode, startMode, endMode,
+    walkBaseline, squat,
   } = useIMUContext();
   const sessionActive = sessionStartTimeMs !== null;
 
@@ -461,6 +470,8 @@ export default function DeskScreen() {
     if (activeMode) setMode(activeMode);
   }, [activeMode]);
   const [showCalibModal, setShowCalibModal] = useState(false);
+  const [showWalkCalibModal, setShowWalkCalibModal] = useState(false);
+  const [showSquatCalibModal, setShowSquatCalibModal] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [updateColor, setUpdateColor] = useState<"green" | "yellow" | "red">("yellow");
@@ -564,7 +575,7 @@ export default function DeskScreen() {
     : activeMode && activeMode !== "desk" ? "another mode is running. tap 'switch to s'it' to track your sitting instead."
     : bothConnected && isNeutralCalibrated
       ? (activeMode === "desk" ? "starting your s'ession…" : "tap 'start s'it' to start tracking your sitting posture.")
-    : bothConnected ? "tap 'calibrate posture' below and complete step 1."
+    : bothConnected ? "tap 'calibration needed' above to calibrate s'it."
     : "connect both s'pots to begin.";
 
   // Ensure the visible numeric 'score' shown on the avatar follows the
@@ -810,6 +821,8 @@ export default function DeskScreen() {
         <Ellipse cx={SCREEN_W * 0.95} cy={SCREEN_H * 0.95} rx={320} ry={320} fill="url(#d2)" />
       </Svg>
       <CalibrationModal visible={showCalibModal} onClose={() => setShowCalibModal(false)} />
+      <WalkCalibrationModal visible={showWalkCalibModal} onClose={() => setShowWalkCalibModal(false)} />
+      <SquatCalibrationFlow visible={showSquatCalibModal} onClose={() => setShowSquatCalibModal(false)} />
 
       {/* s'update modal */}
       <Modal visible={showUpdateModal} transparent animationType="fade" onRequestClose={handleCloseUpdateModal}>
@@ -893,6 +906,9 @@ export default function DeskScreen() {
         {/* s'troll: live standing/walking + walking form (IMUContext walkPosture) */}
         {mode === "walk" && (
           <>
+            {bothConnected && !walkBaseline && (
+              <CalibrationBanner modeName="s'troll" onPress={() => setShowWalkCalibModal(true)} />
+            )}
             <WalkModeView onStart={handleStartStroll} onEnd={endMode} />
             <StrollStats />
             <SensorReadings />
@@ -900,6 +916,9 @@ export default function DeskScreen() {
         )}
 
         {mode === "squat" && (<>
+          {bothConnected && !squat.baseline && (
+            <CalibrationBanner modeName="s'quat" onPress={() => setShowSquatCalibModal(true)} />
+          )}
           <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} />
           <SensorReadings />
         </>)}
@@ -907,14 +926,7 @@ export default function DeskScreen() {
         {mode === "desk" && (<>
         {/* Calibration banner */}
         {bothConnected && !isNeutralCalibrated && (
-          <PressFeedback style={s.calibrateBanner} onPress={() => setShowCalibModal(true)}>
-            <Ionicons name="warning-outline" size={18} color="#E65100" />
-            <View style={{ flex: 1 }}>
-              <Text style={s.calibrateBannerTitle}>calibration needed</Text>
-              <Text style={s.calibrateBannerSub}>complete step 1 to start posture tracking</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color="#E65100" />
-          </PressFeedback>
+          <CalibrationBanner modeName="s'it" onPress={() => setShowCalibModal(true)} />
         )}
 
         {tutorialStep === "figure-tip" && (
