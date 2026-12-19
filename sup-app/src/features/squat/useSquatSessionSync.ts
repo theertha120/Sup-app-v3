@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { localDayRange, toLocalDateKey } from '../../lib/dateKey';
 import { createSquatOutbox, newSquatSessionId } from '../../services/posture/squatOutbox';
 import type { SquatSessionSnapshot } from '../../services/posture/squatSyncService';
+import { syncDayXp } from '../../services/xp/xpService';
 import type { SquatCycle } from './squatTracker';
 
 interface RunningSession {
@@ -13,7 +14,10 @@ interface RunningSession {
 }
 
 export function useSquatSessionSync(active: boolean, userId: string | null) {
-  const outbox = useMemo(() => userId ? createSquatOutbox(userId) : null, [userId]);
+  // A finished s'quat's time counts towards that day's XP once its day row is saved.
+  const outbox = useMemo(() => userId
+    ? createSquatOutbox(userId, (session) => { void syncDayXp(session.userId, session.date); })
+    : null, [userId]);
   const running = useRef<RunningSession | null>(null);
   const currentOutbox = useRef(outbox); currentOutbox.current = outbox;
   const [syncError, setSyncError] = useState<string | null>(null);

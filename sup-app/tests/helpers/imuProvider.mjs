@@ -56,6 +56,8 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
         rebuildSquatDaily: async snapshot => { calls.squatRebuild.push(structuredClone(snapshot)); },
       },
       '../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },
+      // Same fake, as imported by the s'quat sync hook (src/features/squat).
+      '../../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },
       '../lib/sentry': { sentryBreadcrumb() {}, captureError() {} },
       // Android foreground service (v2 background service work)
       '../../modules/sup-foreground-service': {

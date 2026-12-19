@@ -79,6 +79,7 @@ test('walking is counted and saved every 20s, then ended and the day rebuilt', a
   s.clock.advance(5 * SEC);
   await flush();
   assert.deepEqual(s.calls.strollRebuild, [['user-1', '2026-11-13']]);
+  assert.deepEqual(s.calls.xp, [['user-1', '2026-11-13']], 'that day’s XP synced after the rebuild');
 });
 
 test('backgrounding (e.g. screen off) saves the s\'troll but does not end it', async () => {

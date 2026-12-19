@@ -6,7 +6,7 @@ import { loadCheckins, loadWorkouts } from "@/src/services/exercise/exerciseLogC
 import { fetchCompletedGoals } from "@/src/services/goals/dailyGoalsService";
 import {
   emptyDay, levelFor, summarizeXp, xpForDay, XP_RULES,
-  type DayActivity, type DayXp, type GoalDifficulty, type LevelProgress, type XpSummary,
+  type DayActivity, type DayXp, type GoalDifficulty, type LevelProgress, type SessionKind, type XpSummary,
 } from "./xpRules";
 
 /**
@@ -18,6 +18,8 @@ import {
  *
  * Where it comes from (worked out from data the app already saves):
  *   s'it session time → posture_daily.total_desk_ms (completed sessions)
+ *   s'troll time      → stroll_daily.total_ms (walking + standing still)
+ *   s'quat reps       → squat_daily.squat_count (5 XP per full 15 squats)
  *   posture check-ins → posture_checkins.logged_at (phone-local day)
  *   manual exercise   → exercise_workouts.performed_on
  *   daily goals       → daily_goals with completed_at set, on their goal_date
@@ -30,14 +32,15 @@ import {
  *   syncAllXp(user)      — at login: backfills history and fixes any day whose
  *     stored XP is out of date (e.g. a write that failed while offline).
  *
- * To add s'quat / s'tep later: read their rows in buildDailyActivity /
- * dayActivity and fill sessionMs.squat / sessionMs.step. The rules in
- * xpRules.ts already score them.
+ *   s'troll / s'quat: after their day row is rebuilt (IMUContext /
+ *     useSquatSessionSync), for the day the session started.
  */
 
 // ─── Building activity ──────────────────────────────────────────────────────
 
 type GoalRow = { goal_date: string; difficulty: string; completed_at: string | null };
+/** One day's value for a mode from its *_daily table: s'troll time (ms) or s'quat reps. */
+type ModeDayRow = { date: string; value: number | null };
 
 const isGoalDifficulty = (d: string): d is GoalDifficulty => d in XP_RULES.goal;
 
@@ -47,6 +50,8 @@ export function buildDailyActivity(input: {
   workouts: { performed_on: string }[];
   checkins: { logged_at: string }[];
   goals?: GoalRow[];
+  stroll?: ModeDayRow[];
+  squat?: ModeDayRow[];
 }): DayActivity[] {
   const days = new Map<string, DayActivity>();
   const day = (date: string) => {
@@ -54,8 +59,15 @@ export function buildDailyActivity(input: {
     if (!d) { d = emptyDay(date); days.set(date, d); }
     return d;
   };
-  for (const row of input.daily) {
-    if (row.totalDeskMs) day(row.date).sessionMs.sit = (day(row.date).sessionMs.sit ?? 0) + row.totalDeskMs;
+  const addTime = (date: string, kind: SessionKind, ms: number | null) => {
+    const n = Number(ms) || 0;
+    if (n > 0) day(date).sessionMs[kind] = (day(date).sessionMs[kind] ?? 0) + n;
+  };
+  for (const row of input.daily) addTime(row.date, "sit", row.totalDeskMs);
+  for (const row of input.stroll ?? []) addTime(row.date, "stroll", row.value);
+  for (const row of input.squat ?? []) {
+    const reps = Number(row.value) || 0;
+    if (reps > 0) day(row.date).squatReps += reps;
   }
   for (const w of input.workouts) day(w.performed_on).exerciseLogs++;
   for (const c of input.checkins) {
@@ -75,7 +87,7 @@ export function buildDailyActivity(input: {
  */
 async function dayActivity(userId: string, date: string): Promise<{ activity: DayActivity; storedXp: number }> {
   const { start, end } = localDayRange(date);
-  const [daily, checkins, workouts, goals] = await Promise.all([
+  const [daily, checkins, workouts, goals, stroll, squat] = await Promise.all([
     supabase.from("posture_daily").select("total_desk_ms, xp").eq("user_id", userId).eq("date", date).maybeSingle(),
     supabase.from("posture_checkins").select("id", { count: "exact", head: true })
       .eq("user_id", userId).gte("logged_at", start.toISOString()).lt("logged_at", end.toISOString()),
@@ -83,19 +95,51 @@ async function dayActivity(userId: string, date: string): Promise<{ activity: Da
       .eq("user_id", userId).eq("performed_on", date),
     supabase.from("daily_goals").select("difficulty")
       .eq("user_id", userId).eq("goal_date", date).not("completed_at", "is", null),
+    supabase.from("stroll_daily").select("total_ms").eq("user_id", userId).eq("date", date).maybeSingle(),
+    supabase.from("squat_daily").select("squat_count").eq("user_id", userId).eq("date", date).maybeSingle(),
   ]);
-  const error = daily.error ?? checkins.error ?? workouts.error ?? goals.error;
+  const error = daily.error ?? checkins.error ?? workouts.error ?? goals.error ?? stroll.error ?? squat.error;
   if (error) throw error;
   const row = daily.data as { total_desk_ms?: number; xp?: number } | null;
   const activity = emptyDay(date);
-  const sitMs = Number(row?.total_desk_ms) || 0;
-  if (sitMs) activity.sessionMs.sit = sitMs;
+  const times: [SessionKind, unknown][] = [
+    ["sit",    row?.total_desk_ms],
+    ["stroll", (stroll.data as { total_ms?: number } | null)?.total_ms],
+  ];
+  for (const [kind, ms] of times) {
+    const n = Number(ms) || 0;
+    if (n > 0) activity.sessionMs[kind] = n;
+  }
+  activity.squatReps = Math.max(0, Number((squat.data as { squat_count?: number } | null)?.squat_count) || 0);
   activity.postureCheckins = checkins.count ?? 0;
   activity.exerciseLogs = workouts.count ?? 0;
   for (const g of (goals.data ?? []) as { difficulty: string }[]) {
     if (isGoalDifficulty(g.difficulty)) activity.goalsCompleted.push(g.difficulty);
   }
   return { activity, storedXp: Number(row?.xp) || 0 };
+}
+
+/** Every day's s'troll time or s'quat reps (stroll_daily / squat_daily), paged. */
+async function fetchModeDays(table: "stroll_daily" | "squat_daily", column: "total_ms" | "squat_count", userId: string): Promise<ModeDayRow[]> {
+  const rows: ModeDayRow[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from(table).select(`date, ${column}`)
+      .eq("user_id", userId).order("date", { ascending: true }).range(offset, offset + 999);
+    if (error) throw error;
+    for (const r of (data ?? []) as Record<string, unknown>[]) {
+      rows.push({ date: String(r.date), value: Number(r[column]) || 0 });
+    }
+    if (!data || data.length < 1000) return rows;
+  }
+}
+
+/** All saved activity for the user, grouped by day. */
+async function allActivity(userId: string) {
+  const [daily, workouts, checkins, goals, stroll, squat] = await Promise.all([
+    fetchAllPostureRows(userId), loadWorkouts(userId), loadCheckins(userId), fetchCompletedGoals(userId),
+    fetchModeDays("stroll_daily", "total_ms", userId), fetchModeDays("squat_daily", "squat_count", userId),
+  ]);
+  return { daily, activity: buildDailyActivity({ daily, workouts, checkins, goals, stroll, squat }) };
 }
 
 // ─── Saving ─────────────────────────────────────────────────────────────────
@@ -219,10 +263,7 @@ export function syncDayXp(userId: string, date: string = toLocalDateKey()): Prom
 export function syncAllXp(userId: string, today: string = toLocalDateKey()): Promise<XpSummary | null> {
   return serial(async () => {
     try {
-      const [daily, workouts, checkins, goals] = await Promise.all([
-        fetchAllPostureRows(userId), loadWorkouts(userId), loadCheckins(userId), fetchCompletedGoals(userId),
-      ]);
-      const activity = buildDailyActivity({ daily, workouts, checkins, goals });
+      const { daily, activity } = await allActivity(userId);
       const computed = new Map(activity.map((a) => [a.date, xpForDay(a)]));
       const stored = new Map(daily.map((row) => [row.date, row.xp ?? 0]));
       let daysChanged = false;
@@ -250,11 +291,5 @@ export async function fetchLevelProgress(userId: string): Promise<LevelProgress>
 
 /** XP worked out from the saved data without writing anything (total, level, today). */
 export async function fetchXpSummary(userId: string, today: string = toLocalDateKey()): Promise<XpSummary> {
-  const [daily, workouts, checkins, goals] = await Promise.all([
-    fetchAllPostureRows(userId),
-    loadWorkouts(userId),
-    loadCheckins(userId),
-    fetchCompletedGoals(userId),
-  ]);
-  return summarizeXp(buildDailyActivity({ daily, workouts, checkins, goals }), today);
+  return summarizeXp((await allActivity(userId)).activity, today);
 }

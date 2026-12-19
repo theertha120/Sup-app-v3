@@ -70,7 +70,7 @@ const SEGMENT_LABELS: Record<string, string> = {
 const STATS_METRIC_INFO: Record<string, InfoModalEntry> = {
   trend: {
     title: "xp trend",
-    body: "the xp you earned over time, for the period you've selected. each bar is one day's (or week's, or month's) xp added up; tap a bar to see the exact amount.\n\nyou earn 5 xp for every full 10 minutes tracked (up to 150 a day), 10 xp for a posture check-in and 10 xp for logging exercise.",
+    body: "the xp you earned over time, for the period you've selected. each bar is one day's (or week's, or month's) xp added up; tap a bar to see the exact amount.\n\nyou earn 5 xp for every full 10 minutes of s'it or s'troll and every 15 s'quats (up to 150 a day), 10 xp for a posture check-in and 10 xp for logging exercise.",
     // [s'up s'core — RETIRED] was title "s'core trend", body: "your daily s'up s'core over time, for the period you've
     // selected. each bar is one day's (or the whole week's, or month's) score out of 100, weighted by how long you
     // tracked; tap a bar to see that period's exact score."

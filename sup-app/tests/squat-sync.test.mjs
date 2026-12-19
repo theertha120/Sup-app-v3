@@ -99,6 +99,14 @@ test('locally acknowledged active sessions are still closed after an app kill',a
  assert.equal(JSON.parse(s.storage.store.get(key)).entries[0].dirty,false);
  const reopened=outbox(s.storage);await reopened.create().flush();assert.equal(reopened.calls[0][1].completed,true);
 });
+test('XP is synced only once a finished session and its day are saved',async()=>{
+ const s=outbox();const done=[];
+ const box=s.createSquatOutbox('user-1',sess=>done.push([sess.userId,sess.date,s.calls.length]));
+ await box.enqueue(session);await box.flush();
+ assert.deepEqual(done,[],'a running session’s snapshot earns nothing yet');
+ await box.enqueue({...session,completed:true});await box.flush();
+ assert.deepEqual(done,[['user-1','2026-12-16',4]],'after the final save and day rebuild');
+});
 test('a failed local save blocks upload until the durable snapshot can be written',async()=>{
  const storage=fakeAsyncStorage();const original=storage.setItem;let failed=true;
  storage.setItem=storage.default.setItem=async(...args)=>{if(failed)throw new Error('disk full');return original(...args);};

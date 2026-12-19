@@ -18,7 +18,9 @@ The old s'up s'core formula is still in `postureSyncService.ts` (`computeSupScor
 |---|---|---|
 | Posture check-in | 10 | Once a day, if at least one check-in was logged that day |
 | Exercise log | 10 | Once a day, if at least one manual workout is logged for that day |
-| s'it / s'quat / s'tep sessions | 5 per full 10 min | All session time that day added together, rounded down to full 10-minute blocks, max **150 a day** (= 5 hours) |
+| s'it / s'troll sessions | 5 per full 10 min | s'it and s'troll time that day added together, rounded down to full 10-minute blocks |
+| s'quat sessions | 5 per full 15 squats | That day's squats (`squat_daily.squat_count`), rounded down to full sets of 15. Reps instead of time, because 10 minutes of squats is too hard |
+| Session cap | max **150 a day** | Shared by all three modes (= 30 blocks of time or squats). Leftover minutes and leftover squats don't combine into a block |
 | Daily goal completed | 10 / 20 / 40 | Easy / medium / hard, for each goal completed |
 
 Example day: 2 check-ins, 1 workout, 45 min of s'it, 1 medium goal → 10 + 10 + 20 (4 blocks × 5) + 20 = **60 XP**. Most in one day without goals: 170.
@@ -60,6 +62,8 @@ The same SQL also replaces `community_leaderboard_page`. It keeps the same name,
 | Source | Read from | Day used |
 |---|---|---|
 | s'it session time | `posture_daily.total_desk_ms` (completed sessions) | `date` (day the session started) |
+| s'troll session time | `stroll_daily.total_ms` (walking + standing still) | `date` (day the s'troll started) |
+| s'quat reps | `squat_daily.squat_count` | `date` (day the s'quat started) |
 | Posture check-ins | `posture_checkins.logged_at` | Phone-local day |
 | Exercise | `exercise_workouts.performed_on` | `performed_on` |
 | Daily goals | `daily_goals` rows with `completed_at` set; `difficulty` gives 10 / 20 / 40 | `goal_date` (the day the goal was for) |
@@ -70,7 +74,9 @@ The app calculates and saves XP, the same way it already saves `posture_daily`. 
 
 | Event | What runs |
 |---|---|
-| A session ends | `IMUContext` rebuilds the day 5 s later, then `syncDayXp(user, that day)` |
+| A s'it session ends | `IMUContext` rebuilds the day 5 s later, then `syncDayXp(user, that day)` |
+| A s'troll ends | `IMUContext` rebuilds `stroll_daily` 5 s later, then `syncDayXp` for the day it started (also when a s'troll from a killed app is closed at relaunch) |
+| A s'quat ends | Once the s'quat outbox has saved the finished session and rebuilt `squat_daily`, `useSquatSessionSync` runs `syncDayXp` for the day it started (retried offline saves too) |
 | A posture check-in is saved | `syncDayXp(user, today)` from the check-in screen |
 | A workout is saved, edited or deleted | `syncDayXp` for its date (both dates if an edit moved it) from the Exercise page |
 | Daily goals are marked complete | `syncDayXp` for the goal's day, from `useDailyGoals` right after `markGoalsCompleted` saves at least one |
@@ -121,9 +127,9 @@ Layouts are unchanged; only the wording, units and colours moved to XP. Old text
 
 The level in the profile dropdown and modal, Stats and the leaderboard update by themselves when XP changes (see "Screens update when XP changes").
 
-## Adding s'quat and s'tep later
+## s'troll and s'quat
 
-The rules already score these. Add each day's tracked time in `buildDailyActivity` and `dayActivity` (`xpService.ts`) as `sessionMs.squat` / `sessionMs.step` (sharing the 150-a-day cap with s'it), then call `syncDayXp` when a session ends.
+s'troll counts exactly like s'it: its time is added to s'it's for the day (`sessionMs.stroll` in `xpService.ts`). s'quat is scored by reps instead (`squatReps`, 5 XP per 15 squats). Both share the 150-a-day cap. A day with only a s'troll or s'quat gets a `posture_daily` row with zeroed s'it columns, so its XP shows on Stats and the leaderboard. Sessions from before this change are backfilled by the next sign-in sync. The Desk session summary's "xp earned" still only covers the s'it session.
 
 Daily goals are already connected (see the tables above): goals completed before this change were backfilled by the sign-in sync.
 

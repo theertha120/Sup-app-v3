@@ -194,7 +194,9 @@ export default function SourcesMethodologyScreen() {
           </Text>
           <View style={styles.table}>
             {[
-              ["s'pot sessions (s'it)", "5 per full 10 min, up to 150"],
+              ["s'it and s'troll sessions", "5 per full 10 min"],
+              ["s'quat sessions", "5 per 15 squats"],
+              ["all sessions together", "up to 150"],
               ["posture check-in (at least one)", "10"],
               ["exercise log (at least one)", "10"],
             ].map(([label, xp]) => (

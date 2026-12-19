@@ -535,10 +535,11 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   });
 
   // Rebuild stroll_daily (by the day the s'troll STARTED) once endStroll has
-  // had time to write — same 5s delay as s'it.
+  // had time to write — same 5s delay as s'it — then sync that day's XP.
   const scheduleStrollDailyRebuild = (uid: string, startedAt: number) => {
     setTimeout(() => {
-      void strollSync.rebuildStrollDaily(uid, toLocalDateKey(new Date(startedAt)));
+      const dateKey = toLocalDateKey(new Date(startedAt));
+      void strollSync.rebuildStrollDaily(uid, dateKey).then(() => syncDayXp(uid, dateKey));
     }, 5000);
   };
 
@@ -1036,7 +1037,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
               stateTotals:     rec.stateMs ?? {},
               avgInstantScore: rec.walkingMs ? (rec.scoreSumMs ?? 0) / rec.walkingMs : null,
             }, rec.savedAt ?? rec.startedAt);
-            if (rec.userId) void strollSync.rebuildStrollDaily(rec.userId, toLocalDateKey(new Date(rec.startedAt)));
+            if (rec.userId) {
+              const uid = rec.userId, dateKey = toLocalDateKey(new Date(rec.startedAt));
+              void strollSync.rebuildStrollDaily(uid, dateKey).then(() => syncDayXp(uid, dateKey));
+            }
           }
         }
       } catch (e) {

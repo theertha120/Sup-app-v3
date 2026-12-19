@@ -24,8 +24,11 @@ function validSession(s: SquatSessionSnapshot, userId: string): boolean {
     && Object.values(s.formCounts).reduce((sum, n) => sum + n, 0) === s.squatCount;
 }
 
-/** One owner-scoped durable queue; all network writes are serialized. */
-export function createSquatOutbox(userId: string) {
+/**
+ * One owner-scoped durable queue; all network writes are serialized.
+ * `onCompletedSaved` runs once a finished session and its day are saved (used to sync XP).
+ */
+export function createSquatOutbox(userId: string, onCompletedSaved?: (session: SquatSessionSnapshot) => void) {
   const storageKey = `sup_squat_outbox_v1:${userId}`;
   let entries: Record<string, Entry> = {};
   let loading: Promise<void> | null = null;
@@ -69,6 +72,7 @@ export function createSquatOutbox(userId: string) {
       if (stopped) return;
       // Wait for the session write before rebuilding its day, including retries.
       await rebuildSquatDaily(entry.session);
+      if (entry.session.completed) onCompletedSaved?.(entry.session);
       if (entries[entry.session.id] === entry) {
         if (entry.session.completed) delete entries[entry.session.id];
         else entries[entry.session.id] = { ...entry, dirty: false };
