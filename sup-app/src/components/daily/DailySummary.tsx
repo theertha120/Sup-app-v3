@@ -22,10 +22,11 @@ import {
   type DailyPosturePair,
 } from "@/src/services/posture/postureSyncService";
 import { getCachedDailyPair, setCachedDailyPair } from "@/src/services/posture/dailyPostureCache";
+import { fetchModeTimeByDate, pairWithModeTime, trackedMsOf } from "@/src/services/posture/modeTimeService";
 import { useTutorial } from "@/src/contexts/TutorialContext";
 import { colours } from "@/theme/colours";
 import { InfoButton, InfoModal } from "@/src/components/ui/InfoModal";
-import { toLocalDateKey } from "@/src/lib/dateKey";
+import { addDaysToDateKey, toLocalDateKey } from "@/src/lib/dateKey";
 import { formatSessionMins } from "@/src/lib/formatDuration";
 import { captureError } from "@/src/lib/sentry";
 import { Ionicons } from "@expo/vector-icons";
@@ -231,7 +232,13 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
     }
  
     // fetch fresh in background regardless
-    fetchDailyPosturePair(userId, TODAY_KEY)
+    // s'troll and s'quat time are added to each day so "session time" covers every mode.
+    const PREV_KEY = addDaysToDateKey(TODAY_KEY, -1);
+    Promise.all([
+      fetchDailyPosturePair(userId, TODAY_KEY),
+      fetchModeTimeByDate(userId, { from: PREV_KEY, to: TODAY_KEY }),
+    ])
+      .then(([pair, modeTime]) => pairWithModeTime(pair, TODAY_KEY, PREV_KEY, modeTime))
       .then((fresh) => {
         setDailyPair(fresh);
         setCachedDailyPair(userId, TODAY_KEY, fresh);
@@ -262,7 +269,8 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
   const { today, previous } = dailyPair;
 
   // Current day
-  const totalDeskMs = today?.totalDeskMs ?? 0;
+  // Tracked time across s'it, s'troll and s'quat.
+  const totalDeskMs = trackedMsOf(today);
   // The day's score is now the XP earned that day, added up through the day (docs/xp.md).
   // [s'up s'core — RETIRED] const supScore = today?.supScore ?? 0;
   const supScore = today?.xp ?? 0;
@@ -271,7 +279,7 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
   // Previous day
   // [s'up s'core — RETIRED] const prevSupScore = previous?.supScore ?? 0;
   const prevSupScore = previous?.xp ?? 0;
-  const prevTotalDeskMs = previous?.totalDeskMs ?? 0;
+  const prevTotalDeskMs = trackedMsOf(previous);
 
 
   // % changes per metric (computed here so they use live step data)
@@ -324,7 +332,7 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
     },
     session: {
       title: "s'ession",
-      body: "total time tracked in active posture sessions today. every full 10 minutes you track earns 5 xp, up to 150 xp a day.",
+      body: "total time tracked today across s'it, s'troll and s'quat sessions. every full 10 minutes of s'it or s'troll earns 5 xp, and so does every 15 s'quats, up to 150 xp a day.",
     },
     completedGoals: GOAL_INFO.completedGoals,
     score: {

@@ -77,7 +77,7 @@ const STATS_METRIC_INFO: Record<string, InfoModalEntry> = {
   },
   session: {
     title: "s'ession time",
-    body: "how long you tracked posture sessions in each period. every full 10 minutes earns 5 xp, up to 150 xp a day.",
+    body: "how long you tracked s'it, s'troll and s'quat sessions in each period. every full 10 minutes of s'it or s'troll earns 5 xp, and so does every 15 s'quats, up to 150 xp a day.",
   },
   breakdown: {
     title: "posture breakdown",
@@ -105,6 +105,8 @@ interface PopupInfo {
   unit: string;
   dateRange: string;
   avgLabel: string;
+  /** s'ession bars only: the time split by mode, shown as rows under the total. */
+  breakdown?: { label: string; value: string }[];
 }
 
 interface ActivePopup {
@@ -117,6 +119,8 @@ export interface PageData {
   labels:      string[];
   scores:      number[];
   sessionMins: number[];
+  /** Each bar's s'ession minutes split into s'it / s'troll / s'quat (adds up to sessionMins). */
+  sessionModes: ModeMins[];
   hasData:     boolean[];
   stateTotals: Record<string, number>;
   periodScore: number | null; // XP earned over the whole page (added up)
@@ -204,11 +208,34 @@ function periodScoreOf(rows: (PosturePageRow | undefined)[]): number | null {
   // return score === null ? null : Math.round(score);
 }
 
-// A day's tracked minutes; prefers exact total_desk_ms, falls back to rounded total_minutes.
+type ModeMins = { sit: number; stroll: number; squat: number };
+
+// A day's tracked minutes per mode. s'it prefers exact total_desk_ms, falling
+// back to rounded total_minutes; strollMs / squatMs are added by
+// PostureHistoryContext (modeTimeService).
+function modeMinsOf(row: PosturePageRow | undefined): ModeMins {
+  if (!row) return { sit: 0, stroll: 0, squat: 0 };
+  return {
+    sit:    row.totalDeskMs != null ? row.totalDeskMs / 60000 : row.totalMinutes ?? 0,
+    stroll: (row.strollMs ?? 0) / 60000,
+    squat:  (row.squatMs ?? 0) / 60000,
+  };
+}
+
+// Several days' minutes per mode, added up (one month or year bar).
+function sumModeMins(rows: PosturePageRow[]): ModeMins {
+  const total = { sit: 0, stroll: 0, squat: 0 };
+  for (const r of rows) {
+    const m = modeMinsOf(r);
+    total.sit += m.sit; total.stroll += m.stroll; total.squat += m.squat;
+  }
+  return total;
+}
+
+// A day's tracked minutes across s'it, s'troll and s'quat.
 function sessionMinsOf(row: PosturePageRow | undefined): number {
-  if (!row) return 0;
-  if (row.totalDeskMs != null) return row.totalDeskMs / 60000;
-  return row.totalMinutes ?? 0;
+  const m = modeMinsOf(row);
+  return m.sit + m.stroll + m.squat;
 }
 
 // Builds every page for a range from the history already in memory. Pure, so
@@ -256,6 +283,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         // Each day's XP. [s'up s'core — RETIRED] was: dayRows.map((r) => r?.supScore ?? 0)
         scores:      dayRows.map((r) => r?.xp ?? 0),
         sessionMins: dayRows.map((r) => sessionMinsOf(r)),
+        sessionModes: dayRows.map((r) => modeMinsOf(r)),
         hasData:     dayRows.map((r) => r !== undefined),
         stateTotals,
         periodScore: periodScoreOf(dayRows),
@@ -291,6 +319,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         return {
           score:       periodScoreOf(bucketRows) ?? 0,
           sessionMins: bucketRows.reduce((sum, r) => sum + sessionMinsOf(r), 0),
+          sessionModes: sumModeMins(bucketRows),
           hasData:     bucketRows.length > 0,
         };
       });
@@ -300,6 +329,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         labels:      weekBounds.map((_, i) => `wk ${i + 1}`),
         scores:      weekly.map((w) => w.score),
         sessionMins: weekly.map((w) => w.sessionMins),
+        sessionModes: weekly.map((w) => w.sessionModes),
         hasData:     weekly.map((w) => w.hasData),
         stateTotals,
         periodScore: periodScoreOf(rows),
@@ -321,6 +351,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         return {
           score:       periodScoreOf(bucketRows) ?? 0,
           sessionMins: bucketRows.reduce((sum, r) => sum + sessionMinsOf(r), 0),
+          sessionModes: sumModeMins(bucketRows),
           hasData:     bucketRows.length > 0,
         };
       });
@@ -329,6 +360,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         labels:      ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"],
         scores:      monthly.map((m) => m.score),
         sessionMins: monthly.map((m) => m.sessionMins),
+        sessionModes: monthly.map((m) => m.sessionModes),
         hasData:     monthly.map((m) => m.hasData),
         stateTotals,
         periodScore: periodScoreOf(yearRows),
@@ -358,6 +390,7 @@ const XP_ACTIVE_BAR = "#3E9E3E";
 const POPUP_H = 76;
 const POPUP_W = 152;
 const LINE_H  = 24;
+const BREAKDOWN_ROW_H = 16; // one s'it / s'troll / s'quat row in the s'ession popup
 
 const popupStyles = StyleSheet.create({
   bubble: {
@@ -394,6 +427,22 @@ const popupStyles = StyleSheet.create({
     fontFamily: "Agrandir-Regular",
     fontSize: 10,
     color: "rgba(29,1,74,0.4)",
+  },
+  breakdownRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    height: BREAKDOWN_ROW_H,
+    alignItems: "center",
+  },
+  breakdownLabel: {
+    fontFamily: "Agrandir-Regular",
+    fontSize: 11,
+    color: "rgba(29,1,74,0.6)",
+  },
+  breakdownValue: {
+    fontFamily: "Agrandir-GrandHeavy",
+    fontSize: 11,
+    color: PRIMARY_TEXT,
   },
   line: {
     position: "absolute",
@@ -657,6 +706,16 @@ function summaryValue(page: PageData, type: string): number | null {
   return page.periodScore;
 }
 
+// The s'ession popup's rows: time per mode for that bar.
+function sessionBreakdown(m: ModeMins | undefined): { label: string; value: string }[] {
+  const mins = m ?? { sit: 0, stroll: 0, squat: 0 };
+  return [
+    { label: "s'it",    value: formatSessionMins(mins.sit) },
+    { label: "s'troll", value: formatSessionMins(mins.stroll) },
+    { label: "s'quat",  value: formatSessionMins(mins.squat) },
+  ];
+}
+
 // Memoised so opening a popup on one chart doesn't re-render the others.
 const BarChart = React.memo(function BarChart({
   data, prevData, range, type, hasData, activeIndex, onOpenPopup, onClosePopup,
@@ -692,6 +751,7 @@ const BarChart = React.memo(function BarChart({
         unit: type === "session" ? "" : "xp",
         dateRange: data.pointDates[i] ?? data.labels[i],
         avgLabel:  totalLabel(range),
+        breakdown: type === "session" ? sessionBreakdown(data.sessionModes[i]) : undefined,
       });
     });
   };
@@ -966,7 +1026,8 @@ export default function StatsScreen() {
     const { x, y } = activePopup.info;
     const rawLeft  = x - POPUP_W / 2;
     bubbleLeft = Math.max(16, Math.min(rawLeft, SCREEN_W - POPUP_W - 16));
-    bubbleTop  = Math.max(50, y - POPUP_H - LINE_H);
+    const popupH = POPUP_H + (activePopup.info.breakdown?.length ?? 0) * BREAKDOWN_ROW_H;
+    bubbleTop  = Math.max(50, y - popupH - LINE_H);
     lineLeft   = x - bubbleLeft - 0.5;
   }
 
@@ -1119,6 +1180,12 @@ export default function StatsScreen() {
                 ) : null}
               </Text>
               <Text style={popupStyles.avgText}>{activePopup.info.avgLabel}</Text>
+              {activePopup.info.breakdown?.map((row) => (
+                <View key={row.label} style={popupStyles.breakdownRow}>
+                  <Text style={popupStyles.breakdownLabel}>{row.label}</Text>
+                  <Text style={popupStyles.breakdownValue}>{row.value}</Text>
+                </View>
+              ))}
               <View style={[popupStyles.line, { left: lineLeft }]} />
             </Pressable>
           </Pressable>

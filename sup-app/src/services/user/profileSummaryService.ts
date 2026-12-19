@@ -1,8 +1,11 @@
 // Another user's profile summary for the popup opened from the leaderboard and
 // friends list: the same numbers as the profile tab, read for any user id.
 // Reads the same tables the leaderboard already reads for other users
-// (profiles, posture_daily).
+// (profiles, posture_daily), plus stroll_daily / squat_daily for s'troll and
+// s'quat time. Those two tables are own-rows-only under RLS, so for another
+// user they come back empty (s'it time only) until a read policy allows them.
 import { supabase } from "@/src/lib/supabase";
+import { fetchModeTimeByDate } from "@/src/services/posture/modeTimeService";
 import { toLocalDateKey } from "@/src/lib/dateKey";
 import { levelFor, type LevelProgress } from "@/src/services/xp/xpRules";
 import { getLocalSupsona } from "./profileService";
@@ -26,7 +29,7 @@ export interface ProfileSummary {
 
 /** Throws on a failed query, so the popup shows an error instead of zeros. */
 export async function fetchProfileSummary(userId: string, today: string = toLocalDateKey()): Promise<ProfileSummary> {
-  const [profile, daily] = await Promise.all([
+  const [profile, daily, modeTime] = await Promise.all([
     supabase.from("profiles")
       .select("id, name, username, avatar_url, current_streak, last_activity_date, xp_total")
       .eq("id", userId)
@@ -36,6 +39,7 @@ export async function fetchProfileSummary(userId: string, today: string = toLoca
       .eq("user_id", userId)
       .gte("date", overviewStartDate(today))
       .lte("date", today),
+    fetchModeTimeByDate(userId, { from: overviewStartDate(today), to: today }),
   ]);
   if (profile.error) throw profile.error;
   if (daily.error) throw daily.error;
@@ -53,7 +57,13 @@ export async function fetchProfileSummary(userId: string, today: string = toLoca
       xp: Number(d.xp) || 0,
       totalDeskMs: d.total_desk_ms != null ? Number(d.total_desk_ms) : null,
       sessionCount: d.session_count != null ? Number(d.session_count) : null,
+      ...modeTime.get(d.date),
     }));
+  // Days with only s'troll / s'quat have no posture_daily row.
+  const seen = new Set(rows.map((r) => r.date));
+  for (const [date, time] of modeTime) {
+    if (!seen.has(date)) rows.push({ date, xp: 0, totalDeskMs: null, sessionCount: null, ...time });
+  }
 
   return {
     id: row.id,

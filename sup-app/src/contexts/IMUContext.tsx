@@ -434,7 +434,7 @@ export interface IMUContextValue {
 }
 
 export type LiveStatusListener = (update: {
-  /** Which mode the update is for (s'troll shows walking / standing still instead of XP). */
+  /** Which mode the update is for (s'troll adds walking / standing still). s'quat is fed from React state instead. */
   mode: TrackingMode;
   state: DeskPostureState | null;
   /** s'troll only. */
@@ -2180,18 +2180,21 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   // stream, the JS session tracking and Supabase writes alive once the app is
   // backgrounded. iOS: the same calls start/end the live s'ession Live Activity
   // (iOS keeps tracking alive itself via bluetooth-central). Starts when the
-  // user starts s'it or s'troll (in the foreground, which iOS requires to start
+  // user starts s'it, s'troll or s'quat (in the foreground, which iOS requires to start
   // a Live Activity), stays up through an unexpected drop the user may still
   // reconnect through (still running), and stops when the mode ends.
   const trackingActive = sessionStartTimeMs !== null
     || (bothConnected && !sessionEnded && activeMode === "desk")
-    || activeMode === "walk";
+    || activeMode === "walk"
+    || activeMode === "squat";
   useEffect(() => {
     if (!trackingActive) return;
     try {
       // Placeholder until the first live update: SessionLiveNotification then
       // keeps this same notification updated with posture, time and XP.
-      startTrackingService("s'pots connected", activeModeRef.current === "walk" ? "starting your s'troll…" : "starting your s'ession…");
+      const mode = activeModeRef.current;
+      startTrackingService("s'pots connected",
+        mode === "walk" ? "starting your s'troll…" : mode === "squat" ? "starting your s'quat…" : "starting your s'ession…");
       sentryBreadcrumb("tracking service started");
     } catch (e) {
       captureError(e, "tracking-service-start");

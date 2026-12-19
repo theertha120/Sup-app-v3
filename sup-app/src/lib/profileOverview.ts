@@ -1,5 +1,6 @@
 // Overview numbers for the profile tab, worked out from the user's
-// posture_daily history (PostureHistoryContext). Pure: no data access.
+// posture_daily history (PostureHistoryContext), with s'troll / s'quat time
+// added per day (modeTimeService). Pure: no data access.
 import { addDaysToDateKey } from "./dateKey";
 
 /** The posture_daily fields the overview reads (a subset of PosturePageRow). */
@@ -8,6 +9,9 @@ export interface OverviewRow {
   xp: number;
   totalDeskMs: number | null;
   sessionCount: number | null;
+  /** s'troll and s'quat time that day, in ms (not in posture_daily; added from stroll_daily / squat_daily). */
+  strollMs?: number;
+  squatMs?: number;
 }
 
 export interface ProfileOverview {
@@ -15,9 +19,9 @@ export interface ProfileOverview {
   weekXp: number;
   /** Days this calendar month that earned any XP (session, check-in, workout or goal). */
   activeDaysThisMonth: number;
-  /** Days this calendar month with at least one tracked s'ession. */
+  /** Days this calendar month with at least one tracked s'it, s'troll or s'quat s'ession. */
   sessionDaysThisMonth: number;
-  /** Tracked s'ession time this calendar month, in ms. */
+  /** Tracked s'it + s'troll + s'quat time this calendar month, in ms. */
   trackedMsThisMonth: number;
   /** Days of this month so far, including today. */
   daysSoFarThisMonth: number;
@@ -56,9 +60,9 @@ export function profileOverview(rows: OverviewRow[], today: string): ProfileOver
     if (row.date >= weekStart) weekXp += xp;
     if (row.date < monthStart) continue;
     if (xp > 0) activeDaysThisMonth++;
-    const deskMs = positive(row.totalDeskMs);
-    if (deskMs > 0 || positive(row.sessionCount) > 0) sessionDaysThisMonth++;
-    trackedMsThisMonth += deskMs;
+    const trackedMs = positive(row.totalDeskMs) + positive(row.strollMs) + positive(row.squatMs);
+    if (trackedMs > 0 || positive(row.sessionCount) > 0) sessionDaysThisMonth++;
+    trackedMsThisMonth += trackedMs;
   }
   return {
     weekXp,

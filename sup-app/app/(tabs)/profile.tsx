@@ -58,8 +58,8 @@ const PROFILE_INFO: Record<string, InfoModalEntry> = {
       "• level & total xp: all the xp you've ever earned. xp never goes down, and it sets your level.\n" +
       "• xp this week: xp earned in the last 7 days, including today (the same week as the leaderboard).\n" +
       "• active days: days this month you earned any xp, from a s'ession, a check-in, a workout or a daily goal.\n" +
-      "• s'ession days: days this month with at least one tracked posture s'ession.\n" +
-      "• tracked this month: your total s'ession time this month.",
+      "• s'ession days: days this month with at least one tracked s'it, s'troll or s'quat s'ession.\n" +
+      "• tracked this month: your total s'it, s'troll and s'quat time this month.",
   },
 };
 
