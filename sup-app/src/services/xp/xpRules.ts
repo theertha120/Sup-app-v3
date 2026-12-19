@@ -14,17 +14,19 @@ export const XP_RULES = {
   postureCheckin: 10,
   /** At least one manual exercise workout logged for that day. */
   exerciseLog: 10,
-  /** Hardware sessions: XP per full block of tracked time, all session kinds combined. */
+  /** s'it / s'troll: XP per full block of tracked time, both modes' time combined. */
   sessionXpPerBlock: 5,
   sessionBlockMinutes: 10,
-  /** Most session XP a single day can earn (150 XP = 5 hours tracked). */
+  /** s'quat: one block per full set of reps instead of time (10 minutes of squats is too hard). */
+  squatRepsPerBlock: 15,
+  /** Most session XP a single day can earn, s'it + s'troll + s'quat (150 XP = 30 blocks). */
   sessionDailyCap: 150,
   /** Each completed daily goal, by difficulty. */
   goal: { easy: 10, medium: 20, hard: 40 },
 } as const;
 
-/** s'it = posture sessions (live today). s'quat / s'tep: add once their sessions exist. */
-export type SessionKind = "sit" | "squat" | "step";
+/** Time-scored sessions: s'it (sitting) and s'troll (walking). s'quat is scored by reps (squatReps). */
+export type SessionKind = "sit" | "stroll";
 export type GoalDifficulty = keyof typeof XP_RULES.goal;
 
 /** Everything that counts towards XP on one phone-local day. */
@@ -34,6 +36,8 @@ export interface DayActivity {
   exerciseLogs: number;
   /** Tracked milliseconds per session kind. */
   sessionMs: Partial<Record<SessionKind, number>>;
+  /** Squats counted in s'quat sessions that day. */
+  squatReps: number;
   /** One entry per goal completed that day (goals don't exist yet). */
   goalsCompleted: GoalDifficulty[];
 }
@@ -45,23 +49,27 @@ export interface DayXp {
 }
 
 export function emptyDay(date: string): DayActivity {
-  return { date, postureCheckins: 0, exerciseLogs: 0, sessionMs: {}, goalsCompleted: [] };
+  return { date, postureCheckins: 0, exerciseLogs: 0, sessionMs: {}, squatReps: 0, goalsCompleted: [] };
 }
 
 const safe = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
 
-/** XP from tracked session time: 5 per full 10 minutes (all kinds added up), capped at 150 a day. */
-export function sessionXp(sessionMs: DayActivity["sessionMs"]): number {
+/**
+ * Session XP: 5 per full 10 minutes of s'it + s'troll (time added up), plus 5
+ * per full 15 squats, capped at 150 a day for all three together.
+ */
+export function sessionXp(sessionMs: DayActivity["sessionMs"], squatReps: number = 0): number {
   const totalMs = Object.values(sessionMs).reduce<number>((sum, ms) => sum + safe(ms), 0);
-  const blocks = Math.floor(totalMs / (XP_RULES.sessionBlockMinutes * 60_000));
-  return Math.min(blocks * XP_RULES.sessionXpPerBlock, XP_RULES.sessionDailyCap);
+  const timeBlocks = Math.floor(totalMs / (XP_RULES.sessionBlockMinutes * 60_000));
+  const repBlocks = Math.floor(safe(squatReps) / XP_RULES.squatRepsPerBlock);
+  return Math.min((timeBlocks + repBlocks) * XP_RULES.sessionXpPerBlock, XP_RULES.sessionDailyCap);
 }
 
 export function xpForDay(day: DayActivity): DayXp {
   const breakdown = {
     postureCheckin: safe(day.postureCheckins) >= 1 ? XP_RULES.postureCheckin : 0,
     exerciseLog: safe(day.exerciseLogs) >= 1 ? XP_RULES.exerciseLog : 0,
-    sessions: sessionXp(day.sessionMs),
+    sessions: sessionXp(day.sessionMs, day.squatReps),
     goals: day.goalsCompleted.reduce((sum, d) => sum + (XP_RULES.goal[d] ?? 0), 0),
   };
   const total = breakdown.postureCheckin + breakdown.exerciseLog + breakdown.sessions + breakdown.goals;

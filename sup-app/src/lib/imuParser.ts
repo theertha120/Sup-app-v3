@@ -103,19 +103,17 @@ export interface NeutralOffset {
 export interface WalkBaseline {
   /** Step 1 — angles standing tall and still. */
   standingNeutral: NeutralOffset;
-  /** Step 6 — angles averaged while walking naturally with good posture. */
+  /** Step 4 — angles averaged while walking naturally with good posture. */
   walkingNeutral:  NeutralOffset;
-  /** Steps 2–5 — standing lean ranges (deg), same meaning as ClinicalBaseline's. */
+  /** Steps 2–3 — standing lean sizes (deg), same meaning as ClinicalBaseline's. */
   maxForwardDeg:   number;
-  maxBackwardDeg:  number;
   maxRightDeg:     number;
-  maxLeftDeg:      number;
-  /** Mounting orientation detected from steps 2 / 4 (see ClinicalBaseline). */
+  /** Mounting orientation detected from steps 2 / 3 (see ClinicalBaseline). */
   sagittalSign:    1 | -1;
   lateralSign:     1 | -1;
   /** Std dev of bottom s'pot |accel| (g) while standing still (step 1). */
   stillMotionG:    number;
-  /** Std dev of bottom s'pot |accel| (g) while walking (step 6). */
+  /** Std dev of bottom s'pot |accel| (g) while walking (step 4). */
   walkingMotionG:  number;
   capturedAt:      string;
 }
@@ -132,9 +130,7 @@ export function walkClassifierBaseline(b: WalkBaseline): ClinicalBaseline {
   return {
     neutral:        b.walkingNeutral,
     maxForwardDeg:  b.maxForwardDeg,
-    maxBackwardDeg: b.maxBackwardDeg,
     maxRightDeg:    b.maxRightDeg,
-    maxLeftDeg:     b.maxLeftDeg,
     capturedAt:     b.capturedAt,
     sagittalSign:   b.sagittalSign,
     lateralSign:    b.lateralSign,
@@ -155,14 +151,16 @@ export function accelMagnitude(imu: ParsedIMU): number {
 }
 
 /**
- * Full 5-position calibration baseline.
+ * Full calibration baseline: neutral (step 1) plus the forward (step 2) and
+ * right (step 3) leans, whose sign gives the mounting orientation. The lean
+ * sizes are only shown to the user. (Backward / left leans used to be
+ * captured too; they gave a displayed range only, so they were dropped.
+ * Baselines saved before that still load: the extra fields are ignored.)
  */
 export interface ClinicalBaseline {
   neutral:        NeutralOffset;
   maxForwardDeg:  number;
-  maxBackwardDeg: number;
   maxRightDeg:    number;
-  maxLeftDeg:     number;
   capturedAt:     string;
   /**
    * Auto-detected sensor mounting orientation, sagittal (forward/back) axis.
@@ -175,7 +173,7 @@ export interface ClinicalBaseline {
    * classifySpinePosture() falls back to DEFAULT_SAGITTAL_SIGN when absent.
    */
   sagittalSign?: 1 | -1;
-  /** Same idea for the lateral (left/right) axis, detected during step 4 (lean right). */
+  /** Same idea for the lateral (left/right) axis, detected during step 3 (lean right). */
   lateralSign?: 1 | -1;
 }
 
@@ -198,9 +196,9 @@ export const DEFAULT_LATERAL_SIGN:  1 | -1 =  1;
 // how many degrees count as "slouched." A brief experiment scaling these
 // bands to each user's own calibrated comfortable range (ClinicalBaseline.
 // maxForwardDeg etc.) made classification too sensitive in practice, so that
-// was reverted — maxForwardDeg/maxBackwardDeg/maxRightDeg/maxLeftDeg are
-// still captured at calibration and shown in the "your personal ranges"
-// summary, they just aren't fed into these thresholds.
+// was reverted — maxForwardDeg/maxRightDeg are still captured at calibration
+// and shown in the "your personal ranges" summary, they just aren't fed into
+// these thresholds.
 //
 // Sagittal classification uses SIGNED pitchDiff:
 //   pitchDiff > 0 = forward flexion (the clinically significant direction)

@@ -10,9 +10,10 @@ import TutorialActions from "@/src/components/onboarding/TutorialActions";
  * NOT on the bottom tab bar.
  *
  * Updates in this version:
- *   1. Calibration updated to 5-position protocol (neutral, forward, backward, right, left).
- *   2. ClinicalBaseline summary shows all 4 ROM ceilings.
- *   3. startCalibrationStep now typed as 1|2|3|4|5.
+ *   1. s'it calibration is 3 steps (neutral, forward, right); s'troll 4; s'quat 5.
+ *      Backward / left leans were dropped — they only gave a displayed range.
+ *   2. ClinicalBaseline summary shows the forward and right leans.
+ *   3. startCalibrationStep is typed as DeskCalibrationStep (1|2|3).
  *   4. All existing identity management, picker filter, and forget logic preserved.
  */
 
@@ -180,7 +181,7 @@ export default function SensorSetupScreen() {
   // state, so this doesn't re-fire every render while connected stays true).
   //   - Never calibrated yet: open the full calibration flow straight away,
   //     so a first-time user can't forget to do it.
-  //   - Already calibrated: ask first, since re-opening the full 5-step flow
+  //   - Already calibrated: ask first, since re-opening the full calibration flow
   //     every time someone reconnects would be annoying for daily use —
   //     "have you moved your s'pots since last calibration?" only opens the
   //     modal on "yes."
@@ -781,14 +782,14 @@ export default function SensorSetupScreen() {
           {calibMode === "squat" ? <SquatCalibration /> : calibMode === "walk" ? (
             <>
               <Text style={styles.cardDesc}>
-                6-step calibration: your standing range of motion, plus how you walk, so s'up can tell
+                4-step calibration: how you stand and lean, plus how you walk, so s'up can tell
                 when you're standing still or walking and check your form while you walk.
               </Text>
               <View style={styles.calibrateContent}>
                 <IdealWalkDiagram size={110} />
                 <View style={styles.calibrateRight}>
                   <View style={styles.checklistSmall}>
-                    {["stand tall and still", "max forward lean", "max backward lean", "max right lean", "max left lean", "walk naturally"].map((t, i) => (
+                    {["stand tall and still", "lean forward", "lean right", "walk naturally"].map((t, i) => (
                       <View key={t} style={styles.checkRowSmall}>
                         <Ionicons
                           name={walkCalibration.stepComplete[i] ? "checkmark-circle" : "ellipse-outline"}
@@ -828,15 +829,15 @@ export default function SensorSetupScreen() {
             </>
           ) : (<>
           <Text style={styles.cardDesc}>
-            5-position calibration captures your personal range of motion in all directions.
-            scores are relative to your body, not a population average.
+            3-step calibration: your upright zero, then a forward and a right lean so s'up
+            knows which way your s'pots are facing.
           </Text>
 
           <View style={styles.calibrateContent}>
             <IdealPostureDiagram size={110} />
             <View style={styles.calibrateRight}>
               <View style={styles.checklistSmall}>
-                {["upright neutral","max forward lean","max backward lean","max right lean","max left lean"].map((t, i) => (
+                {["upright neutral","lean forward","lean right"].map((t, i) => (
                   <View key={t} style={styles.checkRowSmall}>
                     <Ionicons
                       name={calibration.stepComplete[i] ? "checkmark-circle" : "ellipse-outline"}
@@ -886,9 +887,7 @@ export default function SensorSetupScreen() {
             <View style={styles.romSummary}>
               {[
                 { label: "forward",  value: clinicalBaseline.maxForwardDeg.toFixed(1)  },
-                { label: "backward", value: clinicalBaseline.maxBackwardDeg.toFixed(1) },
                 { label: "right",    value: clinicalBaseline.maxRightDeg.toFixed(1)    },
-                { label: "left",     value: clinicalBaseline.maxLeftDeg.toFixed(1)     },
               ].map((row) => (
                 <View key={row.label} style={styles.romRow}>
                   <Text style={styles.romLabel}>{row.label}</Text>

@@ -126,10 +126,10 @@ export default function SourcesMethodologyScreen() {
 
         <Section title="calibration">
           <Text style={styles.body}>
-            before tracking begins, you complete a short 5-step calibration: sit in your own
+            before tracking begins, you complete a short 3-step calibration: sit in your own
             natural upright position (this becomes your personal zero-reference, since posture
-            and sensor mounting both vary person to person), then lean forward, backward, right,
-            and left to your comfortable limit. calibration's job is orientation, not thresholds:
+            and sensor mounting both vary person to person), then lean forward and lean right.
+            calibration's job is orientation, not thresholds:
             the forward and right lean steps tell the app which way your s'pots are physically
             worn, so "forward" and "right" are always measured correctly no matter which of the
             two possible mounting rotations your kit is in. the classification bands below are the
@@ -194,7 +194,9 @@ export default function SourcesMethodologyScreen() {
           </Text>
           <View style={styles.table}>
             {[
-              ["s'pot sessions (s'it)", "5 per full 10 min, up to 150"],
+              ["s'it and s'troll sessions", "5 per full 10 min"],
+              ["s'quat sessions", "5 per 15 squats"],
+              ["all sessions together", "up to 150"],
               ["posture check-in (at least one)", "10"],
               ["exercise log (at least one)", "10"],
             ].map(([label, xp]) => (

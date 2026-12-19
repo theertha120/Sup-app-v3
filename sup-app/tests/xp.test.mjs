@@ -56,10 +56,21 @@ test('sessions earn 5 per full 10 minutes, capped at 150 a day', () => {
   assert.equal(xp(600 * MIN), 150, 'never more than 150');
 });
 
-test('s’it, s’quat and s’tep time add up before rounding and share the 150 cap', () => {
-  assert.equal(rules.sessionXp({ sit: 6 * MIN, squat: 4 * MIN }), 5, '6 + 4 minutes = one block');
-  assert.equal(rules.sessionXp({ sit: 200 * MIN, squat: 100 * MIN, step: 100 * MIN }), 150);
-  assert.equal(rules.sessionXp({ sit: -5, step: NaN }), 0);
+test('s’it and s’troll time add up before rounding and share the 150 cap', () => {
+  assert.equal(rules.sessionXp({ sit: 6 * MIN, stroll: 4 * MIN }), 5, '6 + 4 minutes = one block');
+  assert.equal(rules.sessionXp({ sit: 200 * MIN, stroll: 200 * MIN }), 150);
+  assert.equal(rules.sessionXp({ sit: -5, stroll: NaN }), 0);
+});
+
+test('s’quat earns 5 per full 15 squats, sharing the 150 cap with s’it and s’troll', () => {
+  assert.equal(rules.sessionXp({}, 14), 0, 'under 15 squats earns nothing');
+  assert.equal(rules.sessionXp({}, 15), 5);
+  assert.equal(rules.sessionXp({}, 44), 10, '44 squats = 2 full sets');
+  assert.equal(rules.sessionXp({ sit: 10 * MIN }, 15), 10, 'a time block and a rep block add up');
+  assert.equal(rules.sessionXp({ sit: 9 * MIN }, 14), 0, 'leftover minutes and reps don’t combine');
+  assert.equal(rules.sessionXp({ sit: 290 * MIN }, 60), 150, 'shares the daily cap');
+  assert.equal(rules.sessionXp({}, -15), 0);
+  assert.equal(rules.xpForDay(day({ squatReps: 30 })).breakdown.sessions, 10);
 });
 
 test('daily goals earn 10 / 20 / 40 each by difficulty', () => {
@@ -97,7 +108,7 @@ const local = (d, h, m = 0) => new Date(2026, 10, d, h, m).toISOString();
  * Loads xpService against an in-memory posture_daily / posture_checkins /
  * exercise_workouts / profiles. `daily` rows are { date, total_desk_ms, xp }.
  */
-function service({ daily = [], checkins = [], workouts = [], goals = [], failInsert = null, failProfile = false } = {}) {
+function service({ daily = [], checkins = [], workouts = [], goals = [], stroll = [], squat = [], failInsert = null, failProfile = false } = {}) {
   const tables = { daily: daily.map((r) => ({ ...r })), profile: { xp_total: 0, xp_level: 0 } };
   const sentry = fakeSentry();
   const db = fakeSupabase((q) => {
@@ -129,6 +140,13 @@ function service({ daily = [], checkins = [], workouts = [], goals = [], failIns
       const completed = goals.filter((g) => g.completed_at);
       if (op('range')) { const [, from, to] = op('range'); return { data: completed.slice(from, to + 1), error: null }; }
       return { data: completed.filter((g) => g.goal_date === where.goal_date).map((g) => ({ difficulty: g.difficulty })), error: null };
+    }
+    // stroll_daily rows are { date, total_ms }; squat_daily rows { date, squat_count }.
+    if (q.table === 'stroll_daily' || q.table === 'squat_daily') {
+      const rows = q.table === 'stroll_daily' ? stroll : squat;
+      if (op('maybeSingle')) return { data: rows.find((r) => r.date === where.date) ?? null, error: null };
+      const [, from, to] = op('range');
+      return { data: rows.slice(from, to + 1), error: null };
     }
     if (q.table === 'profiles') {
       if (op('update')) { if (failProfile) return { error: { message: 'rls' } }; Object.assign(tables.profile, op('update')[1]); return { error: null }; }
@@ -168,6 +186,47 @@ test('saved rows become one activity per phone-local day', () => {
   assert.equal(byDate['2026-11-17'].postureCheckins, 1);
   assert.equal(byDate['2026-11-18'].postureCheckins, 1);
   assert.equal(byDate['2026-11-18'].sessionMs.sit, undefined, 'null session time is ignored');
+});
+
+test('s’troll time and s’quat reps from their day rows join the day, alongside s’it', () => {
+  const s = service();
+  const days = s.buildDailyActivity({
+    daily: [{ date: '2026-11-17', totalDeskMs: 30 * MIN }],
+    workouts: [], checkins: [],
+    stroll: [{ date: '2026-11-17', value: 12 * MIN }, { date: '2026-11-18', value: 25 * MIN }, { date: '2026-11-19', value: 0 }],
+    squat: [{ date: '2026-11-18', value: 20 }, { date: '2026-11-20', value: 0 }],
+  });
+  const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
+  assert.deepEqual(byDate['2026-11-17'].sessionMs, { sit: 30 * MIN, stroll: 12 * MIN });
+  assert.deepEqual(byDate['2026-11-18'].sessionMs, { stroll: 25 * MIN });
+  assert.equal(byDate['2026-11-18'].squatReps, 20);
+  assert.equal(byDate['2026-11-19'], undefined, 'zero time adds no day');
+  assert.equal(byDate['2026-11-20'], undefined, 'zero reps add no day');
+});
+
+test('syncDayXp counts that day’s s’troll time and s’quat reps, even with no s’it row', async () => {
+  const s = service({
+    stroll: [{ date: '2026-11-18', total_ms: 10 * MIN }],
+    squat: [{ date: '2026-11-18', squat_count: 16 }, { date: '2026-11-17', squat_count: 90 }],
+  });
+  const day = await s.syncDayXp('user-a', '2026-11-18');
+  assert.equal(day.breakdown.sessions, 10, '10 minutes + 15 squats = 2 blocks; the 17th isn’t counted');
+  const row = s.tables.daily.find((r) => r.date === '2026-11-18');
+  assert.equal(row.xp, 10, 'a new posture_daily row carries the XP');
+  assert.equal(row.total_desk_ms, 0, 'with zeroed s’it columns');
+  assert.equal(s.tables.profile.xp_total, 10);
+});
+
+test('syncAllXp backfills s’troll time and s’quat reps from their daily tables', async () => {
+  const s = service({
+    daily: [{ date: '2026-11-10', total_desk_ms: 20 * MIN, xp: 10 }],
+    stroll: [{ date: '2026-11-10', total_ms: 20 * MIN }],
+    squat: [{ date: '2026-11-12', squat_count: 45 }],
+  });
+  const summary = await s.syncAllXp('user-a', '2026-11-18');
+  const xpBy = Object.fromEntries(s.tables.daily.map((r) => [r.date, r.xp]));
+  assert.deepEqual(xpBy, { '2026-11-10': 20, '2026-11-12': 15 });
+  assert.equal(summary.totalXp, 35);
 });
 
 test('syncDayXp saves the day’s XP onto its existing row (XP columns only) and updates the profile', async () => {

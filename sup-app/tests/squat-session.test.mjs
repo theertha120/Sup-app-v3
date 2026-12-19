@@ -3,10 +3,12 @@ import { test } from 'node:test';
 import { fakeAsyncStorage, flush, imuPacket } from './helpers/harness.mjs';
 import { setupImu } from './helpers/imuProvider.mjs';
 const capturedAt='2026-12-13T00:00:00Z';
-const positions=[[0,0,0,0],[-40,-40,0,0],[-60,-40,0,0],[-30,-40,0,0],[-40,-40,12,0],[-40,-40,-12,0]];
+// stand, comfortable squat, forward lean in squat, right lean in squat (then the movement).
+const positions=[[0,0,0,0],[-40,-40,0,0],[-60,-40,0,0],[-40,-40,12,0]];
+const MOVE=4;
 const captures=positions.map(([topRoll,bottomRoll,topPitch,bottomPitch])=>({angles:{topRoll,bottomRoll,topPitch,bottomPitch},capturedAt}));
 captures.push({angles:{topRoll:0,bottomRoll:0,topPitch:0,bottomPitch:0},capturedAt,excursion:-40,cycles:1});
-const base={neutral:captures[0].angles,formNeutral:captures[1].angles,squatExcursion:40,movementSign:-1,captures,maxForwardDeg:20,maxBackwardDeg:10,maxRightDeg:12,maxLeftDeg:12,sagittalSign:-1,lateralSign:1,capturedAt};
+const base={neutral:captures[0].angles,formNeutral:captures[1].angles,squatExcursion:40,movementSign:-1,captures,maxForwardDeg:20,maxRightDeg:12,sagittalSign:-1,lateralSign:1,capturedAt};
 async function setup(calibrated=true){
  const s=setupImu({autoDesk:false,storage:fakeAsyncStorage(calibrated?{sup_squat_baseline_v2:JSON.stringify(base)}:{})});
  await flush();s.rerender();s.connected('top');s.connected('bottom');s.rerender();
@@ -35,22 +37,22 @@ async function captureHolds(s) {
  }
 }
 async function captureMovement(s) {
- s.stream(600);s.ctx().squat.captureStep(6);s.rerender();s.cycle();s.stream(6500);await flush();s.rerender();
+ s.stream(600);s.ctx().squat.captureStep(MOVE);s.rerender();s.cycle();s.stream(6500);await flush();s.rerender();
 }
 test('requires actual squat holds and a complete down-up capture before saving',async()=>{
  const s=await setup(false);s.ctx().startMode('squat');s.rerender();assert.equal(s.ctx().activeMode,null);
- await captureHolds(s);assert.equal(s.ctx().squat.baseline,null);assert.equal(s.ctx().squat.captures.filter(Boolean).length,6);
+ await captureHolds(s);assert.equal(s.ctx().squat.baseline,null);assert.equal(s.ctx().squat.captures.filter(Boolean).length,4);
  await captureMovement(s);assert.ok(s.ctx().squat.baseline);assert.equal(s.ctx().squat.baseline.sagittalSign,-1);
- assert.equal(s.ctx().squat.baseline.movementSign,-1);assert.equal(s.ctx().squat.captures.length,7);
+ assert.equal(s.ctx().squat.baseline.movementSign,-1);assert.equal(s.ctx().squat.captures.length,5);
  assert.equal(s.ctx().clinicalBaseline,null);assert.equal(s.ctx().walkBaseline,null);
- assert.equal(JSON.parse(s.storage.store.get('sup_squat_baseline_v2')).captures.length,7);
+ assert.equal(JSON.parse(s.storage.store.get('sup_squat_baseline_v2')).captures.length,5);
  s.ctx().startMode('squat');s.rerender();assert.equal(s.ctx().activeMode,'squat');
 });
 test('review selection preserves saved angles and dates, cancel leaves previous calibration intact',async()=>{
- const s=await setup();s.ctx().squat.selectStep(4);s.rerender();
- assert.equal(s.ctx().squat.step,4);assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);
- s.ctx().squat.captureStep(4);s.rerender();s.stream(400,-40,-40,12);s.ctx().squat.cancelCapture();s.rerender();s.stream(3500);
- assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);assert.equal(s.ctx().squat.baseline.capturedAt,capturedAt);
+ const s=await setup();s.ctx().squat.selectStep(3);s.rerender();
+ assert.equal(s.ctx().squat.step,3);assert.equal(s.ctx().squat.captures[3].capturedAt,capturedAt);
+ s.ctx().squat.captureStep(3);s.rerender();s.stream(400,-40,-40,12);s.ctx().squat.cancelCapture();s.rerender();s.stream(3500);
+ assert.equal(s.ctx().squat.captures[3].capturedAt,capturedAt);assert.equal(s.ctx().squat.baseline.capturedAt,capturedAt);
 });
 test('recapturing squat zero invalidates dependent steps without replacing last complete baseline',async()=>{
  const s=await setup();s.stream(500,-35);s.ctx().squat.captureStep(1);s.rerender();s.stream(3300,-35);
@@ -59,57 +61,54 @@ test('recapturing squat zero invalidates dependent steps without replacing last 
 });
 test('standing still cannot pass the movement step; missing prerequisites cannot start capture',async()=>{
  const s=await setup(false);s.ctx().squat.captureStep(4);s.rerender();assert.equal(s.ctx().squat.capturing,false);assert.match(s.ctx().squat.error,/standing reference/);
- await captureHolds(s);s.stream(500);s.ctx().squat.captureStep(6);s.rerender();s.stream(12500);
- assert.equal(s.ctx().squat.baseline,null);assert.equal(s.ctx().squat.captures[6],null);assert.match(s.ctx().squat.error,/down-and-up/);
+ await captureHolds(s);s.stream(500);s.ctx().squat.captureStep(MOVE);s.rerender();s.stream(12500);
+ assert.equal(s.ctx().squat.baseline,null);assert.equal(s.ctx().squat.captures[MOVE],null);assert.match(s.ctx().squat.error,/down-and-up/);
 });
 test('old standing-only calibration is not accepted as squat calibration',async()=>{
  const s=setupImu({autoDesk:false,storage:fakeAsyncStorage({sup_squat_baseline_v1:JSON.stringify(base)})});
  await flush();s.rerender();assert.equal(s.ctx().squat.baseline,null);
 });
+test('a calibration saved by the old 7-step flow still loads, minus the back and left leans',async()=>{
+ const back={angles:{topRoll:-30,bottomRoll:-40,topPitch:0,bottomPitch:0},capturedAt};
+ const left={angles:{topRoll:-40,bottomRoll:-40,topPitch:-12,bottomPitch:0},capturedAt};
+ const old={...base,maxBackwardDeg:10,maxLeftDeg:12,captures:[captures[0],captures[1],captures[2],back,captures[3],left,captures[4]]};
+ const s=setupImu({autoDesk:false,storage:fakeAsyncStorage({sup_squat_baseline_v2:JSON.stringify(old)})});
+ await flush();s.rerender();
+ const b=s.ctx().squat.baseline;
+ assert.ok(b,'old calibration accepted');assert.equal(s.ctx().squat.error,null);
+ assert.deepEqual(b.captures,captures);assert.equal('maxBackwardDeg' in b,false);assert.equal('maxLeftDeg' in b,false);
+ assert.equal(s.ctx().squat.complete,true);
+});
 test('movement calibration accepts a slightly different upright angle',async()=>{
- const s=await setup();s.ctx().squat.captureStep(6);s.rerender();s.stream(600);
+ const s=await setup();s.ctx().squat.captureStep(MOVE);s.rerender();s.stream(600);
  for(let d=0;d>=-30;d-=2)s.stream(100,d);
  s.stream(500,-30);
  for(let d=-30;d<=-4;d+=2)s.stream(100,d);
  s.stream(8500,-4);await flush();s.rerender();
  assert.equal(s.ctx().squat.error,null);
- assert.notEqual(s.ctx().squat.captures[6].capturedAt,capturedAt);
- assert.ok(s.ctx().squat.captures[6].cycles>=1);
+ assert.notEqual(s.ctx().squat.captures[MOVE].capturedAt,capturedAt);
+ assert.ok(s.ctx().squat.captures[MOVE].cycles>=1);
 });
 test('movement calibration keeps a completed cycle even if another starts before time runs out',async()=>{
- const s=await setup();s.ctx().squat.captureStep(6);s.rerender();s.cycle();
+ const s=await setup();s.ctx().squat.captureStep(MOVE);s.rerender();s.cycle();
  s.stream(7000,-20);await flush();s.rerender();
  assert.equal(s.ctx().squat.error,null);
- assert.notEqual(s.ctx().squat.captures[6].capturedAt,capturedAt);
+ assert.notEqual(s.ctx().squat.captures[MOVE].capturedAt,capturedAt);
 });
 test('movement calibration still rejects lowering without returning upright',async()=>{
- const s=await setup();s.ctx().squat.captureStep(6);s.rerender();s.stream(600);s.stream(12000,-30);
- assert.equal(s.ctx().squat.captures[6].capturedAt,capturedAt);
+ const s=await setup();s.ctx().squat.captureStep(MOVE);s.rerender();s.stream(600);s.stream(12000,-30);
+ assert.equal(s.ctx().squat.captures[MOVE].capturedAt,capturedAt);
  assert.match(s.ctx().squat.error,/down-and-up/);
 });
-test('backward form capture can bring the torso average near standing while lower sensor stays displaced',async()=>{
- const s=await setup(false);
- s.ctx().squat.captureStep(0);s.rerender();s.stream(3300);
- s.stream(400,-12);s.ctx().squat.captureStep(1);s.rerender();s.stream(3300,-12);
- s.stream(400,8,-16);s.ctx().squat.captureStep(3);s.rerender();s.stream(3300,8,-16);
- assert.ok(s.ctx().squat.captures[3],s.ctx().squat.error);
-});
-test('backward form capture accepts stable back angles near standing without inferring leg position',async()=>{
- const s=await setup();s.ctx().squat.captureStep(3);s.rerender();s.stream(3300);
- assert.notEqual(s.ctx().squat.captures[3].capturedAt,capturedAt);
- assert.equal(s.ctx().squat.captures[3].angles.topRoll,0);
- assert.equal(s.ctx().squat.captures[3].angles.bottomRoll,0);
- assert.equal(s.ctx().squat.error,null);
-});
-test('backward form capture still rejects unstable readings',async()=>{
+test('form capture still rejects unstable readings',async()=>{
  const s=await setup();s.ctx().squat.captureStep(3);s.rerender();
  for(let i=0;i<33;i++)s.stream(100,i%2 ? 10 : -10,0);
  assert.equal(s.ctx().squat.captures[3].capturedAt,capturedAt);
  assert.match(s.ctx().squat.error,/hold the position still/);
 });
-test('other form captures retain the comfortable squat check',async()=>{
- const s=await setup();s.ctx().squat.captureStep(4);s.rerender();s.stream(3300);
- assert.equal(s.ctx().squat.captures[4].capturedAt,capturedAt);
+test('form captures retain the comfortable squat check',async()=>{
+ const s=await setup();s.ctx().squat.captureStep(3);s.rerender();s.stream(3300);
+ assert.equal(s.ctx().squat.captures[3].capturedAt,capturedAt);
  assert.match(s.ctx().squat.error,/return to your comfortable squat/);
 });
 test('session counts figure down-and-up movements despite a shifted standing pose, without setup',async()=>{

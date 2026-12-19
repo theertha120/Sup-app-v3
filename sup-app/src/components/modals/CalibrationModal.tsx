@@ -2,13 +2,14 @@ import PressFeedback from "@/src/components/ui/PressFeedback";
 /**
  * CalibrationModal.tsx
  *
- * 5-position s'pot calibration flow.
+ * 3-position s'pot calibration flow.
  *
  * Step 1 — neutral upright (zero reference)
- * Step 2 — max forward lean (sagittal ROM ceiling, forward)
- * Step 3 — max backward lean (hyperextension ceiling)
- * Step 4 — max right lateral lean (right ROM ceiling)
- * Step 5 — max left lateral lean (left ROM ceiling — often asymmetric)
+ * Step 2 — forward lean (tells which way the s'pots face front-to-back)
+ * Step 3 — right lean (tells which way the s'pots face side-to-side)
+ *
+ * Backward / left leans were dropped: they only produced a displayed range
+ * that posture tracking never used.
  *
  * Key behaviours:
  *   - stepsCaptured is local state so buttons stay visible after IMUContext
@@ -22,17 +23,17 @@ import {
   Modal, View, Text, StyleSheet, ScrollView, ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useIMUContext } from "../../contexts/IMUContext";
+import { useIMUContext, type DeskCalibrationStep } from "../../contexts/IMUContext";
 import { colours } from "../../../theme/colours";
 import CalibrationFigure from "./CalibrationFigure";
 import {
-  UPRIGHT, FORWARD_LEAN, BACKWARD_LEAN, TILTED_RIGHT, TILTED_LEFT, Joints,
+  UPRIGHT, FORWARD_LEAN, TILTED_RIGHT, Joints,
 } from "../desk/DeskPostureFigure";
 
 // ── Step config ───────────────────────────────────────────────────────────────
 
 interface StepConfig {
-  step:        1 | 2 | 3 | 4 | 5;
+  step:        DeskCalibrationStep;
   title:       string;
   instruction: string;
   subtext:     string;
@@ -43,7 +44,7 @@ interface StepConfig {
 const STEPS: StepConfig[] = [
   {
     step:        1,
-    title:       "step 1 of 5 — sit upright",
+    title:       "step 1 of 3 — sit upright",
     instruction: "sit in your ideal upright posture and hold still.",
     subtext:     "this sets your personal zero — all scores are measured from this position.",
     liveAngle:   null,
@@ -51,7 +52,7 @@ const STEPS: StepConfig[] = [
   },
   {
     step:        2,
-    title:       "step 2 of 5 — lean forward",
+    title:       "step 2 of 3 — lean forward",
     instruction: "slowly hunch forward the way you would when you're slouching over your desk. go as far as you'd consider bad posture, then hold there.",
     subtext:     "whatever you'd call hunching forward is what we capture here. don't push into discomfort.",
     liveAngle:   "pitchDiff",
@@ -59,36 +60,21 @@ const STEPS: StepConfig[] = [
   },
   {
     step:        3,
-    title:       "step 3 of 5 — lean backward",
-    instruction: "gently extend your back and lean backward, as far as you'd consider over-arching or leaning too far back. hold there.",
-    subtext:     "whatever you'd call extending your back too far is what we capture here. don't push into discomfort.",
-    liveAngle:   "pitchDiff",
-    liveLabel:   "backward lean",
-  },
-  {
-    step:        4,
-    title:       "step 4 of 5 — lean right",
+    title:       "step 3 of 3 — lean right",
     instruction: "lean your upper body to the right until your weight shifts heavily onto your right sit bone. hold there.",
-    subtext:     "we capture your right lateral range. keep your pelvis level on the seat.",
+    subtext:     "this tells us which way your s'pots face side to side. keep your pelvis level on the seat.",
     liveAngle:   "rollDiff",
     liveLabel:   "right lean",
   },
-  {
-    step:        5,
-    title:       "step 5 of 5 — lean left",
-    instruction: "lean your upper body to the left until your weight shifts heavily onto your left sit bone. hold there.",
-    subtext:     "your left and right ranges are often different — we measure both separately.",
-    liveAngle:   "rollDiff",
-    liveLabel:   "left lean",
-  },
 ];
+
+const STEP_NUMBERS: DeskCalibrationStep[] = [1, 2, 3];
+const LAST_STEP = STEP_NUMBERS.length as DeskCalibrationStep;
 
 const STEP_COLORS: Record<number, string> = {
   1: colours.primary,
   2: "#BA7517",
-  3: "#7B5EA7",
-  4: "#993C56",
-  5: "#1D7A6E",
+  3: "#993C56",
 };
 
 // ── Posture diagrams ──────────────────────────────────────────────────────────
@@ -100,9 +86,7 @@ const STEP_COLORS: Record<number, string> = {
 const CALIBRATION_TARGETS: Joints[] = [
   UPRIGHT,
   FORWARD_LEAN,
-  BACKWARD_LEAN,
   TILTED_RIGHT,
-  TILTED_LEFT,
 ];
 
 // ── Live angle readout ────────────────────────────────────────────────────────
@@ -152,18 +136,18 @@ const live = StyleSheet.create({
 function StepDots({ viewingStep, stepComplete, onSelect }: {
   viewingStep: number;
   stepComplete: boolean[];
-  onSelect: (step: 1 | 2 | 3 | 4 | 5) => void;
+  onSelect: (step: DeskCalibrationStep) => void;
 }) {
   return (
     <View style={{ flexDirection: "row", gap: 6, justifyContent: "center", marginBottom: 20 }}>
-      {[1, 2, 3, 4, 5].map((n) => {
+      {STEP_NUMBERS.map((n) => {
         const done   = stepComplete[n - 1];
         const active = viewingStep === n;
         const color  = STEP_COLORS[n];
         return (
           <PressFeedback
             key={n}
-            onPress={() => onSelect(n as 1 | 2 | 3 | 4 | 5)}
+            onPress={() => onSelect(n)}
             hitSlop={8}
             style={{ paddingVertical: 6 }}
           >
@@ -197,8 +181,8 @@ export default function CalibrationModal({ visible, onClose }: Props) {
   // capturing zero packets and silently failing (see IMUContext.tsx).
   const canCalibrate = bothConnected && sensorsReady;
 
-  const [viewingStep,    setViewingStep]    = useState<1|2|3|4|5>(1);
-  const [stepsCaptured, setStepsCaptured]  = useState<boolean[]>([false,false,false,false,false]);
+  const [viewingStep,    setViewingStep]    = useState<DeskCalibrationStep>(1);
+  const [stepsCaptured, setStepsCaptured]  = useState<boolean[]>(STEP_NUMBERS.map(() => false));
   // True while dipping into a single step's edit view from the "all done"
   // summary screen (via "recalibrate a specific step") — lets the render
   // fall through to the normal per-step UI instead of the summary, without
@@ -218,7 +202,7 @@ export default function CalibrationModal({ visible, onClose }: Props) {
   const isCaptured = stepsCaptured[viewingStep - 1];
   const stepDone   = calibration.stepComplete[viewingStep - 1];
   const allDone    = calibration.isComplete;
-  // Only ever set for steps 2/4 — the lean was too small to reliably tell
+  // Only ever set for steps 2/3 — the lean was too small to reliably tell
   // which way this s'pot kit is mounted (see IMUContext.tsx's startCalibrationStep).
   const lowConfidence = calibration.lowConfidenceStep === viewingStep;
 
@@ -233,7 +217,7 @@ export default function CalibrationModal({ visible, onClose }: Props) {
   useEffect(() => {
     if (visible && !calibration.isComplete) {
       setViewingStep(1);
-      setStepsCaptured([false,false,false,false,false]);
+      setStepsCaptured(STEP_NUMBERS.map(() => false));
     }
     if (visible) setReviewingSteps(false);
   }, [visible]);
@@ -252,35 +236,35 @@ export default function CalibrationModal({ visible, onClose }: Props) {
   const handleRedoAll = () => {
     resetCalibration();
     setViewingStep(1);
-    setStepsCaptured([false,false,false,false,false]);
+    setStepsCaptured(STEP_NUMBERS.map(() => false));
   };
 
   const handleClose = () => {
     setViewingStep(1);
-    setStepsCaptured([false,false,false,false,false]);
+    setStepsCaptured(STEP_NUMBERS.map(() => false));
     setReviewingSteps(false);
     onClose();
   };
 
   const goNext = () => {
-    if (viewingStep < 5) setViewingStep((v) => (v + 1) as 1|2|3|4|5);
-    else if (reviewingSteps) setReviewingSteps(false); // step 5's "finish" while reviewing → back to summary
+    if (viewingStep < LAST_STEP) setViewingStep((v) => (v + 1) as DeskCalibrationStep);
+    else if (reviewingSteps) setReviewingSteps(false); // last step's "finish" while reviewing → back to summary
   };
 
   const goBack = () => {
-    if (viewingStep > 1) setViewingStep((v) => (v - 1) as 1|2|3|4|5);
+    if (viewingStep > 1) setViewingStep((v) => (v - 1) as DeskCalibrationStep);
   };
 
   // Jump directly to any step — from the tappable step dots, or from the
   // "recalibrate a specific step" picker on the all-done summary. Blocked
   // while a capture is actively running, same as the existing back/next
   // buttons (which are hidden, not just disabled, during a countdown).
-  const jumpToStep = (step: 1 | 2 | 3 | 4 | 5) => {
+  const jumpToStep = (step: DeskCalibrationStep) => {
     if (isRunning) return;
     setViewingStep(step);
   };
 
-  const startReviewingStep = (step: 1 | 2 | 3 | 4 | 5) => {
+  const startReviewingStep = (step: DeskCalibrationStep) => {
     setReviewingSteps(true);
     setViewingStep(step);
   };
@@ -306,12 +290,10 @@ export default function CalibrationModal({ visible, onClose }: Props) {
                 <Text style={s.allDoneTitle}>calibration complete</Text>
                 {clinicalBaseline && (
                   <View style={s.summaryCard}>
-                    <Text style={s.summaryTitle}>your personal ranges</Text>
+                    <Text style={s.summaryTitle}>your calibration</Text>
                     {[
                       { label: "forward range",  value: clinicalBaseline.maxForwardDeg.toFixed(1)  },
-                      { label: "backward range", value: clinicalBaseline.maxBackwardDeg.toFixed(1) },
                       { label: "right range",    value: clinicalBaseline.maxRightDeg.toFixed(1)    },
-                      { label: "left range",     value: clinicalBaseline.maxLeftDeg.toFixed(1)     },
                       { label: "calibrated",     value: new Date(clinicalBaseline.capturedAt).toLocaleDateString() },
                     ].map((row) => (
                       <View key={row.label} style={s.summaryRow}>
@@ -336,11 +318,11 @@ export default function CalibrationModal({ visible, onClose }: Props) {
 
                 <Text style={s.recalOneLabel}>or recalibrate just one step:</Text>
                 <View style={s.recalOneRow}>
-                  {[1, 2, 3, 4, 5].map((n) => (
+                  {STEP_NUMBERS.map((n) => (
                     <PressFeedback
                       key={n}
                       style={[s.recalOneChip, { borderColor: STEP_COLORS[n] }]}
-                      onPress={() => startReviewingStep(n as 1 | 2 | 3 | 4 | 5)}
+                      onPress={() => startReviewingStep(n)}
                     >
                       <Text style={[s.recalOneChipText, { color: STEP_COLORS[n] }]}>{n}</Text>
                     </PressFeedback>
@@ -434,7 +416,7 @@ export default function CalibrationModal({ visible, onClose }: Props) {
                       <PressFeedback style={s.backBtn} onPress={handleRedo}>
                         <Text style={s.backBtnText}>redo this step</Text>
                       </PressFeedback>
-                      {viewingStep < 5 ? (
+                      {viewingStep < LAST_STEP ? (
                         <PressFeedback style={[s.startBtn, { backgroundColor: "#4CAF50" }]} onPress={goNext}>
                           <Text style={s.startBtnText}>next step →</Text>
                         </PressFeedback>

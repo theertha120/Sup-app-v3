@@ -330,7 +330,7 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
     score: {
       title: "xp",
       body:
-        "the xp you've earned today. it adds up through the day and never goes down.\n\n• tracking: 5 xp for every full 10 minutes of s'pot sessions, up to 150 a day.\n• posture check-in: 10 xp for logging at least one today.\n• exercise: 10 xp for logging at least one workout today.\n\nyour xp adds up over every day to raise your level — see it in your profile.",
+        "the xp you've earned today. it adds up through the day and never goes down.\n\n• tracking: 5 xp for every full 10 minutes of s'it or s'troll, and every 15 s'quats, up to 150 a day.\n• posture check-in: 10 xp for logging at least one today.\n• exercise: 10 xp for logging at least one workout today.\n\nyour xp adds up over every day to raise your level — see it in your profile.",
         // [s'up s'core — RETIRED] was: "your daily posture score out of 100, based on how good your posture was across all
         // the time you tracked today. • every tracked minute earns credit: upright 100, transition 75, forward lean or
         // tilted 50, slouched 25, severe 0. • your s'core starts at 50 each day and moves towards your real posture as you

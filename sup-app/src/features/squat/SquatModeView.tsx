@@ -1,6 +1,5 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { router } from 'expo-router';
 import { useIMUContext } from '../../contexts/IMUContext';
 import PressFeedback from '../../components/ui/PressFeedback';
 import { POSTURE_LABELS } from '../../lib/imuParser';
@@ -25,13 +24,14 @@ export default function SquatModeView({ onStart }: {
         <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
       </View>
       {live && r && <Text style={styles.text}>back form · {POSTURE_LABELS[r.form]}</Text>}
+      {!running && !squat.baseline && <Text style={styles.text}>{bothConnected ? 'tap ‘calibration needed’ above to calibrate s’quat.' : 'connect both s’pots to begin.'}</Text>}
     </View>
     {running ? <>
       <PressFeedback style={styles.button} onPress={endMode}><Text style={styles.buttonText}>end s’quat</Text></PressFeedback>
     </> : squat.baseline ? <>
       <PressFeedback style={[styles.button, !canStart && { opacity: 0.4 }]} disabled={!canStart} onPress={onStart}><Text style={styles.buttonText}>{activeMode ? 'switch to s’quat' : 'start s’quat'}</Text></PressFeedback>
       {!canStart && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
-    </> : <PressFeedback style={styles.button} onPress={() => router.push('/sensor-setup')}><Text style={styles.buttonText}>calibrate s’quat in s’pot setup</Text></PressFeedback>}
+    </> : null}
     {!running && !!r?.cycles.length && <SquatSessionSummary cycles={r.cycles}/>}
     {!!squat.syncError && <Text style={styles.note}>{squat.syncError}</Text>}
     {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
