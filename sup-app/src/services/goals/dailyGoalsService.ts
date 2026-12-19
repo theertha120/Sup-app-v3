@@ -3,18 +3,20 @@
 import { supabase } from "@/src/lib/supabase";
 import { localDayRange } from "@/src/lib/dateKey";
 import type { DailyGoal, GoalOffer } from "@/src/lib/goals/dailyGoals";
-import type { CheckIn, CheckInSettings, DeskSession } from "@/src/lib/goals/goalRules";
+import type { CheckIn, CheckInSettings, DeskSession, SquatSession, StrollSession } from "@/src/lib/goals/goalRules";
 import type { Workout } from "@/src/features/exercise/model";
 
 const COLUMNS = "id,goal_date,goal_set,section,difficulty,goal_id,goal_text,completed_at,created_at";
 const PAGE = 500;
 
-/** True once the user has any posture_sessions row, i.e. has used s'pots. */
+/** True once the user has any s'it, s'troll or s'quat session row, i.e. has used s'pots. */
 export async function hasLoggedPostureSession(userId: string): Promise<boolean> {
-  const { data, error } = await supabase
-    .from("posture_sessions").select("id").eq("user_id", userId).limit(1);
-  if (error) throw error;
-  return (data?.length ?? 0) > 0;
+  for (const table of ["posture_sessions", "stroll_sessions", "squat_sessions"]) {
+    const { data, error } = await supabase.from(table).select("id").eq("user_id", userId).limit(1);
+    if (error) throw error;
+    if ((data?.length ?? 0) > 0) return true;
+  }
+  return false;
 }
 
 /** Goals picked for one local day, in the order they were picked. */
@@ -111,12 +113,12 @@ export async function fetchCheckInsForDay(userId: string, dateKey: string): Prom
   }));
 }
 
-/** Finished desk sessions that started on the day (in-progress ones count once ended). */
-export async function fetchCompletedSessionsForDay(userId: string, dateKey: string): Promise<DeskSession[]> {
+/** Desk sessions that started on the day, running ones included (saved every 20s). */
+export async function fetchSessionsForDay(userId: string, dateKey: string): Promise<DeskSession[]> {
   const { start, end } = localDayRange(dateKey);
   const { data, error } = await supabase
-    .from("posture_sessions").select("started_at, ended_at, total_duration_ms, state_totals")
-    .eq("user_id", userId).eq("is_completed_session", true)
+    .from("posture_sessions").select("started_at, ended_at, total_duration_ms, state_totals, is_completed_session")
+    .eq("user_id", userId)
     .gte("started_at", start.toISOString()).lt("started_at", end.toISOString());
   if (error) throw error;
   return (data ?? []).map((row) => ({
@@ -124,6 +126,38 @@ export async function fetchCompletedSessionsForDay(userId: string, dateKey: stri
     endedAt: row.ended_at ? Date.parse(row.ended_at as string) : null,
     durationMs: Number(row.total_duration_ms ?? 0),
     stateTotals: (row.state_totals as Record<string, number> | null) ?? null,
+    running: row.is_completed_session !== true,
+  }));
+}
+
+/** s'trolls that started on the day, running ones included (saved every 20s). */
+export async function fetchStrollsForDay(userId: string, dateKey: string): Promise<StrollSession[]> {
+  const { start, end } = localDayRange(dateKey);
+  const { data, error } = await supabase
+    .from("stroll_sessions").select("started_at, ended_at, walking_ms, state_totals")
+    .eq("user_id", userId)
+    .gte("started_at", start.toISOString()).lt("started_at", end.toISOString());
+  if (error) throw error;
+  return (data ?? []).map((row) => ({
+    startedAt: Date.parse(row.started_at as string),
+    endedAt: row.ended_at ? Date.parse(row.ended_at as string) : null,
+    walkingMs: Number(row.walking_ms ?? 0),
+    stateTotals: (row.state_totals as Record<string, number> | null) ?? null,
+  }));
+}
+
+/** s'quat sessions that started on the day, running ones included (squat_sessions is updated after every rep). */
+export async function fetchSquatSessionsForDay(userId: string, dateKey: string): Promise<SquatSession[]> {
+  const { start, end } = localDayRange(dateKey);
+  const { data, error } = await supabase
+    .from("squat_sessions").select("started_at, squat_count, form_counts")
+    .eq("user_id", userId)
+    .gte("started_at", start.toISOString()).lt("started_at", end.toISOString());
+  if (error) throw error;
+  return (data ?? []).map((row) => ({
+    startedAt: Date.parse(row.started_at as string),
+    squatCount: Number(row.squat_count ?? 0),
+    formCounts: (row.form_counts as Record<string, number> | null) ?? {},
   }));
 }
 

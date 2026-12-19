@@ -37,7 +37,7 @@ export interface DailyGoal {
   created_at: string;
 }
 
-/** Hardware users (have logged a posture session) also get the sitting section. */
+/** Hardware users (have logged a s'it or s'troll session) also get the s'it, s'troll and s'quat sections. */
 export function goalSetFor(hasHardware: boolean): GoalSet {
   return hasHardware ? "hardware" : "no_hardware";
 }

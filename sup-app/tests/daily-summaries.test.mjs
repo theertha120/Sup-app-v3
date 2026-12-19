@@ -12,7 +12,7 @@ const MIN = 60_000;
 const EIGHT_AM_SGT = Date.UTC(2026, 10, 13, 0, 0);
 
 function cron({
-  at = EIGHT_AM_SGT, users = ['u1', 'u2'], existing = [], posture = {}, claude, secret = 'cron-secret', edgeRuntime = false, handoff,
+  at = EIGHT_AM_SGT, users = ['u1', 'u2'], existing = [], posture = {}, strolls = {}, squats = {}, failing = [], claude, secret = 'cron-secret', edgeRuntime = false, handoff,
 } = {}) {
   const clock = fakeClock(at);
   const upserts = [];
@@ -23,6 +23,9 @@ function cron({
     }
     if (q.table === 'daily_ai_summary' && opArg(q, 'upsert')) { upserts.push(opArg(q, 'upsert')); return { error: null }; }
     if (q.table === 'daily_ai_summary') return { data: existing.includes(eqs(q).user_id) ? { user_id: eqs(q).user_id } : null, error: null };
+    if (failing.includes(q.table)) return { data: null, error: new Error(`${q.table} offline`) };
+    if (q.table === 'stroll_daily') return { data: strolls[eqs(q).user_id] ?? [], error: null };
+    if (q.table === 'squat_daily') return { data: squats[eqs(q).user_id] ?? [], error: null };
     if (q.table === 'posture_daily') {
       const uid = eqs(q).user_id;
       const rows = posture[uid] ?? [{ date: '2026-11-12', state_totals: { upright: 30 * MIN, slouched: 10 * MIN }, xp: 30, total_desk_ms: 40 * MIN }];
@@ -113,8 +116,10 @@ test('each summary reads the 7 days ending today and puts the real numbers in th
   const prompt = c.prompts[0];
   assert.match(prompt, /It is the morning of 2026-11-13/);
   // XP replaced the s'up s'core in the prompt (docs/xp.md).
-  assert.match(prompt, /Thursday 2026-11-12: tracked 40 min, 30 XP\. good alignment 30 min \(75%\), slouched 10 min \(25%\)/);
-  assert.match(prompt, /habit costing the most: slouched/);
+  assert.match(prompt, /Thursday 2026-11-12: 30 XP\. s'it: 40 min, good alignment 30 min \(75%\), slouched 10 min \(25%\)\./);
+  assert.match(prompt, /habit costing the most \(sitting and walking time\): slouched, mostly in s'it/);
+  assert.match(prompt, /- s'troll \(walking\): not used this week/);
+  assert.match(prompt, /- s'quat \(squats\): not used this week/);
   assert.equal(q.ops.find(([m]) => m === 'select')[1], 'date, state_totals, xp, total_desk_ms');
   assert.doesNotMatch(prompt, /s'core/, 'the retired s’core is no longer mentioned');
 });
@@ -126,9 +131,62 @@ test('days with XP but no tracked session (check-in / workout only) are not coun
   ] } });
   await c.call();
   const prompt = c.prompts[0];
-  assert.match(prompt, /days tracked: 1 of 7/);
+  assert.match(prompt, /days tracked in any mode: 1 of 7/);
+  assert.match(prompt, /Thursday 2026-11-12: 20 XP\. no tracking \(check-ins, workouts or goals only\)\./);
   assert.match(prompt, /only one tracked day, no trend yet/);
   assert.match(prompt, /most XP 2026-11-12 \(20 XP\)/);
+});
+
+test('s\'troll and s\'quat days are read for the same 7 days and added to the prompt', async () => {
+  const c = cron({ users: ['u1'],
+    strolls: { u1: [
+      { date: '2026-11-10', state_totals: { upright: 12 * MIN, forward_lean: 8 * MIN }, walking_ms: 20 * MIN, standing_ms: 3 * MIN, session_count: 1 },
+      { date: '2026-11-12', state_totals: { upright: 18 * MIN, forward_lean: 2 * MIN }, walking_ms: 20 * MIN, standing_ms: 0, session_count: 2 },
+    ] },
+    squats: { u1: [{ date: '2026-11-12', session_count: 2, squat_count: 20, form_counts: { upright: 15, forward_lean: 4, transition: 1 } }] },
+  });
+  await c.call();
+  for (const table of ['stroll_daily', 'squat_daily']) {
+    const q = c.db.queries.find((x) => x.table === table);
+    assert.deepEqual(eqs(q), { user_id: 'u1' });
+    assert.equal(q.ops.find(([m]) => m === 'in')[2].length, 7);
+  }
+  const prompt = c.prompts[0];
+  assert.match(prompt, /three modes: s'it \(sitting at a desk\), s'troll \(walking\) and s'quat \(squats\)/);
+  // A s'troll-only day still gets a line; with no posture_daily row its XP isn't known, so none is shown.
+  assert.match(prompt, /Tuesday 2026-11-10: s'troll: 1 walk, 20 min walking, good alignment 12 min \(60%\), forward lean 8 min \(40%\)\./);
+  assert.match(prompt, /Thursday 2026-11-12: 30 XP\. s'it: 40 min, .* s'troll: 2 walks, 20 min walking, good alignment 18 min \(90%\), forward lean 2 min \(10%\)\. s'quat: 20 squats in 2 sessions, good alignment 75%, forward lean 20%, between positions 5%\./);
+  assert.match(prompt, /days tracked in any mode: 2 of 7/);
+  assert.match(prompt, /- s'troll \(walking\): 3 walks, 40 min walking on 2 days; share of walking time: good alignment 75%, forward lean 25%/);
+  assert.match(prompt, /- s'quat \(squats\): 20 squats in 2 sessions on 1 day; share of squats by back form: good alignment 75%, forward lean 20%, between positions 5%; most common squat fault: forward lean/);
+  assert.match(prompt, /s'troll good alignment went from 60% on 2026-11-10 to 90% on 2026-11-12/);
+  assert.match(prompt, /5 XP per full 10 minutes tracked in s'it, s'troll and s'quat added together/);
+  assert.doesNotMatch(prompt, /doesn't earn XP/);
+});
+
+test('the costliest habit compares sitting and walking time and names the mode', async () => {
+  const c = cron({ users: ['u1'],
+    posture: { u1: [{ date: '2026-11-12', state_totals: { upright: 38 * MIN, tilted_left: 2 * MIN }, xp: 20, total_desk_ms: 40 * MIN }] },
+    strolls: { u1: [{ date: '2026-11-12', state_totals: { upright: 10 * MIN, slouched: 10 * MIN }, walking_ms: 20 * MIN, standing_ms: 0, session_count: 1 }] },
+  });
+  await c.call();
+  assert.match(c.prompts[0], /habit costing the most \(sitting and walking time\): slouched, mostly in s'troll/);
+});
+
+test('a s\'troll-only or s\'quat-only user still gets an insight; a failed s\'troll or s\'quat read fails only that user', async () => {
+  const c = cron({ users: ['walker', 'squatter'], posture: { walker: [], squatter: [] },
+    strolls: { walker: [{ date: '2026-11-12', state_totals: { upright: 20 * MIN }, walking_ms: 20 * MIN, standing_ms: 0, session_count: 1 }] },
+    squats: { squatter: [{ date: '2026-11-12', session_count: 1, squat_count: 10, form_counts: { upright: 10 } }] } });
+  const r = await c.call();
+  assert.deepEqual([r.json.ok, r.json.skipped, r.json.error], [2, 0, 0]);
+  assert.match(c.prompts.join('\n'), /- s'it \(sitting\): not used this week/);
+
+  for (const table of ['stroll_daily', 'squat_daily']) {
+    const broken = cron({ users: ['u1'], failing: [table] });
+    const r2 = await broken.call();
+    assert.deepEqual([r2.json.ok, r2.json.error], [0, 1], `${table} failing`);
+    assert.equal(broken.claudeCalls(), 0, 'no insight that silently leaves a mode out');
+  }
 });
 
 test('re-running the same day is idempotent; users with no tracking are skipped', async () => {

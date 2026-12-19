@@ -41,13 +41,13 @@ const ACTION_BUBBLE_DELAY_MS   = 450;  // delay after status bubble before actio
 
 const SKIPPER_INFO: Record<string, InfoModalEntry> = {
   skipper: SKIPPER_DISCLAIMER,
-  // Explains the daily AI insight — mirrors generate-daily-summaries (8am SGT, last 7 days of posture_daily)
+  // Explains the daily AI insight — mirrors generate-daily-summaries (8am SGT, last 7 days of posture_daily, stroll_daily and squat_daily)
   dailyInsight: {
     title: "about your daily insight",
     body:
       "s'kipper writes this insight only once a day, at 8 am (singapore time).\n\n" +
-      "what goes in: your last 7 days of s'pot data, including your posture session data, plus your daily xp " +
-      "and total tracked time. if you haven't tracked in the past 7 days, no new insight is made.\n\n" +
+      "what goes in: your last 7 days of s'pot data from s'it, s'troll and s'quat (time and posture while sitting " +
+      "and walking, and how many squats you did in each back form), plus your daily xp. if you haven't used s'up in the past 7 days, no new insight is made.\n\n" +
       "what it's for: to spot trends across your week and give you a personalised focus for today. ",
   },
 };
