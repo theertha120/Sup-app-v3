@@ -26,7 +26,7 @@ node --experimental-strip-types --no-warnings --test tests/exercise-log.test.cjs
 | File | Protects |
 |---|---|
 | `imu-session.test.mjs` | Session lifecycle in `IMUContext`: start on first joint packet, backgrounding only snapshots, disconnect gap excluded from duration, reconnect prompt, deliberate end + 5s daily rebuild, post-end packet suppression, SHS/CPL ticking, grace periods, s'train intervention |
-| `calibration.test.mjs` | 5-step calibration: neutral capture, kit-orientation detection (worn either way), low-confidence redo, no-data steps, persistence + reload, reset, s'train pop-up answers |
+| `calibration.test.mjs` | s'it 3-step calibration (sit tall, lean forward, lean right): neutral capture, kit-orientation detection (worn either way), low-confidence redo, no-data steps, persistence + reload, reset, s'train pop-up answers |
 | `auth.test.mjs` | `AuthContext` (startup, auth events, streak re-check, login/sign-up/OTP, logout, delete account), profile creation after email verification, startup routing in `app/index.tsx`, `profileService` reads/updates/validation |
 | `daily-summaries.test.mjs` | `generate-daily-summaries` Edge Function: cron secret, 8am SGT gate, SGT dating, 7-day prompt, idempotent re-runs, Claude retries, >1000-user paging, 200-user hand-off |
 | `ble-service.test.mjs` | `BLEService`: service-UUID-only scan, one connect in flight, no auto-reconnect, de-duped drops, user-confirmed reconnect + backoff, manual disconnect never prompts |

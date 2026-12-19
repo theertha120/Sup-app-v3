@@ -2,18 +2,16 @@ import PressFeedback from "@/src/components/ui/PressFeedback";
 /**
  * WalkCalibrationModal.tsx
  *
- * 6-step walk-mode s'pot calibration.
+ * 4-step walk-mode s'pot calibration.
  *
  * Step 1 — stand tall & still (3s): standing zero + "still" motion level.
- * Step 2 — lean forward  (3s) ┐
- * Step 3 — lean backward (3s) │ standing lean ranges, measured from the
- * Step 4 — lean right    (3s) │ standing zero (same as desk steps 2–5)
- * Step 5 — lean left     (3s) ┘
- * Step 6 — walk naturally (10s): walking zero, averaged over strides, + "walking"
+ * Step 2 — lean forward (3s) ┐ which way the s'pots face, measured from the
+ * Step 3 — lean right   (3s) ┘ standing zero (same as desk steps 2–3)
+ * Step 4 — walk naturally (10s): walking zero, averaged over strides, + "walking"
  *          motion level. With step 1 it sets the standing_still / walking line.
  *
  * Walking form states (same as desk mode) are classified from the walking zero,
- * with mounting orientation from the standing leans; like desk, the lean ranges
+ * with mounting orientation from the standing leans; like desk, the lean sizes
  * are shown but do not rescale the degree bands. Capture logic lives in IMUContext.tsx
  * (startWalkCalibrationStep).
  */
@@ -25,11 +23,11 @@ import { useIMUContext, WalkCalibrationStep } from "../../contexts/IMUContext";
 import { colours } from "../../../theme/colours";
 import WalkPostureFigure from "../desk/WalkPostureFigure";
 import {
-  UPRIGHT, FORWARD_LEAN, BACKWARD_LEAN, TILTED_RIGHT, TILTED_LEFT, Joints,
+  UPRIGHT, FORWARD_LEAN, TILTED_RIGHT, Joints,
 } from "../desk/DeskPostureFigure";
 
-const STEP_NUMBERS: WalkCalibrationStep[] = [1, 2, 3, 4, 5, 6];
-const LAST_STEP = 6;
+const STEP_NUMBERS: WalkCalibrationStep[] = [1, 2, 3, 4];
+const LAST_STEP = 4;
 
 interface StepConfig {
   title:       string;
@@ -44,7 +42,7 @@ interface StepConfig {
   /** Live lean readout for lean steps. */
   liveAxis:    "sagittal" | "lateral" | null;
   liveLabel:   string;
-  /** Low-confidence warning copy (steps 2, 4, 6). */
+  /** Low-confidence warning copy (steps 2, 3, 4). */
   warnTitle?:  string;
   warnBody?:   string;
 }
@@ -56,7 +54,7 @@ const LEAN_WARNING = {
 
 const STEPS: Record<WalkCalibrationStep, StepConfig> = {
   1: {
-    title:       "step 1 of 6 — stand tall",
+    title:       "step 1 of 4 — stand tall",
     instruction: "stand up straight in your best posture, arms relaxed by your sides, and hold still.",
     subtext:     "this sets your standing zero, and shows us what standing still looks like.",
     startLabel:  "start — hold for 3 seconds",
@@ -66,7 +64,7 @@ const STEPS: Record<WalkCalibrationStep, StepConfig> = {
     liveAxis:    null, liveLabel: "",
   },
   2: {
-    title:       "step 2 of 6 — lean forward",
+    title:       "step 2 of 4 — lean forward",
     instruction: "still standing, slowly hunch forward the way you would when slouching. go as far as you'd consider bad posture, then hold there.",
     subtext:     "keep your feet planted. don't push into discomfort.",
     startLabel:  "start — hold for 3 seconds",
@@ -77,17 +75,7 @@ const STEPS: Record<WalkCalibrationStep, StepConfig> = {
     ...LEAN_WARNING,
   },
   3: {
-    title:       "step 3 of 6 — lean backward",
-    instruction: "gently extend your back and lean backward, as far as you'd consider over-arching. hold there.",
-    subtext:     "keep your feet planted and knees soft. don't push into discomfort.",
-    startLabel:  "start — hold for 3 seconds",
-    holdLabel:   "hold the lean…",
-    color:       "#7B5EA7",
-    walking:     false, pose: BACKWARD_LEAN,
-    liveAxis:    "sagittal", liveLabel: "backward lean",
-  },
-  4: {
-    title:       "step 4 of 6 — lean right",
+    title:       "step 3 of 4 — lean right",
     instruction: "lean your upper body to the right, sliding your right hand down your leg. hold there.",
     subtext:     "keep your hips level and both feet on the floor.",
     startLabel:  "start — hold for 3 seconds",
@@ -97,18 +85,8 @@ const STEPS: Record<WalkCalibrationStep, StepConfig> = {
     liveAxis:    "lateral", liveLabel: "right lean",
     ...LEAN_WARNING,
   },
-  5: {
-    title:       "step 5 of 6 — lean left",
-    instruction: "lean your upper body to the left, sliding your left hand down your leg. hold there.",
-    subtext:     "your left and right ranges are often different — we measure both separately.",
-    startLabel:  "start — hold for 3 seconds",
-    holdLabel:   "hold the lean…",
-    color:       "#1D7A6E",
-    walking:     false, pose: TILTED_LEFT,
-    liveAxis:    "lateral", liveLabel: "left lean",
-  },
-  6: {
-    title:       "step 6 of 6 — walk naturally",
+  4: {
+    title:       "step 4 of 4 — walk naturally",
     instruction: "walk around at your normal pace with good posture until the countdown ends.",
     subtext:     "a hallway or a few laps of the room works. this teaches s'up what your good walking posture looks like.",
     startLabel:  "start — walk for 10 seconds",
@@ -261,9 +239,7 @@ export default function WalkCalibrationModal({ visible, onClose }: Props) {
                     <Text style={s.summaryTitle}>your standing ranges</Text>
                     {[
                       { label: "forward range",  value: `${walkBaseline.maxForwardDeg.toFixed(1)}°`  },
-                      { label: "backward range", value: `${walkBaseline.maxBackwardDeg.toFixed(1)}°` },
                       { label: "right range",    value: `${walkBaseline.maxRightDeg.toFixed(1)}°`    },
-                      { label: "left range",     value: `${walkBaseline.maxLeftDeg.toFixed(1)}°`     },
                       { label: "calibrated",     value: new Date(walkBaseline.capturedAt).toLocaleDateString() },
                     ].map((row) => (
                       <View key={row.label} style={s.summaryRow}>

@@ -6,9 +6,10 @@ import { createSquatTracker, type SquatReading } from './squatTracker';
 import {
   SQUAT_CAPTURE_MS, emptySquatCaptures, readAngles, meanSquatAngles, stableSquatHold,
   squatAngles, replaceSquatCapture, calibrationPrerequisite, buildSquatBaseline, validSquatBaseline,
+  upgradeSquatBaseline, SQUAT_STEP, SQUAT_STEPS,
   type SquatBaseline, type SquatCapture, type SquatCaptures, type SquatSample,
 } from './squatCalibrationModel';
-export { SQUAT_STEPS } from './squatCalibrationModel';
+export { SQUAT_STEPS };
 // Old standing-only calibrations do not qualify as squat calibration.
 const STORAGE_KEY = 'sup_squat_baseline_v2';
 
@@ -39,7 +40,8 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     alive.current = true;
     AsyncStorage.getItem(STORAGE_KEY).then(raw => {
       if (!alive.current || !raw) return;
-      const saved = JSON.parse(raw);
+      // Old 7-step baselines (with back / left leans) are converted, not discarded.
+      const saved = upgradeSquatBaseline(JSON.parse(raw));
       if (validSquatBaseline(saved)) { setBaseline(saved); setCaptures(saved.captures); }
       else setError('please complete the new squat calibration.');
     }).catch(() => { if (alive.current) setError('could not load calibration. please calibrate again.'); })
@@ -110,7 +112,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
       const records = refs.current.captures;
       const angles = meanSquatAngles(c.samples);
       const record: SquatCapture = { angles, capturedAt: new Date(now).toISOString() };
-      if (c.index === 6) {
+      if (c.index === SQUAT_STEP.movement) {
         const temporaryBaseline = buildSquatBaseline(records);
         if (!temporaryBaseline) { setError('complete the reference and form steps first.'); return; }
         const detector = createSquatTracker(temporaryBaseline);
@@ -127,21 +129,20 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
         record.excursion = peak; record.cycles = result.cycles.length;
       } else {
         if (!stableSquatHold(c.samples, angles)) { setError('hold the position still during capture, then retry.'); return; }
-        if (c.index > 0) {
+        if (c.index > SQUAT_STEP.standing) {
           const standing = records[0]!.angles;
           const values = squatAngles(angles, standing, records[1]?.angles ?? standing);
-          if (c.index === 1 && Math.abs(values.excursion) < 6) {
+          if (c.index === SQUAT_STEP.squat && Math.abs(values.excursion) < 6) {
             setError('we could not distinguish this squat from standing using the back angles. check placement and retry a comfortable squat.'); return;
           }
-          // Backward extension can bring both back sensors near their standing
-          // angles while the legs stay bent, so those angles cannot gate step 4.
-          if (c.index > 1 && c.index !== 3) {
+          // Each form lean is captured from the comfortable squat.
+          if (c.index > SQUAT_STEP.squat) {
             const squatDirection = Math.sign(squatAngles(records[1]!.angles, standing).excursion);
             if (values.excursion * squatDirection < 6) {
               setError('return to your comfortable squat before capturing this form position.'); return;
             }
           }
-          if ((c.index === 2 && Math.abs(values.sagittal) < 3) || (c.index === 4 && Math.abs(values.lateral) < 3)) {
+          if ((c.index === SQUAT_STEP.forward && Math.abs(values.sagittal) < 3) || (c.index === SQUAT_STEP.right && Math.abs(values.lateral) < 3)) {
             setError('that change was too small to establish sensor orientation. retry a gentle, comfortable lean.'); return;
           }
         }
@@ -172,14 +173,14 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     }
   }, [interrupt, syncReading]);
   const captureStep = useCallback((index = step) => {
-    if (!loaded || !available || refs.current.active || capture.current || index < 0 || index > 6) return;
+    if (!loaded || !available || refs.current.active || capture.current || index < 0 || index >= SQUAT_STEPS.length) return;
     const prerequisite = calibrationPrerequisite(refs.current.captures,index);
     if (prerequisite) { setError(prerequisite); return; }
     setError(null); setStep(index); setCountdown(SQUAT_CAPTURE_MS[index] / 1000);
     capture.current = { index, start: Date.now(), samples: [] }; setCapturing(true);
   }, [loaded,available,step]);
   const selectStep = useCallback((index: number) => {
-    if (!capture.current && index >= 0 && index < 7) { setStep(index); setError(null); }
+    if (!capture.current && index >= 0 && index < SQUAT_STEPS.length) { setStep(index); setError(null); }
   }, []);
   const restartCalibration = useCallback(() => {
     cancelCapture(); const empty = emptySquatCaptures(); refs.current.captures = empty;

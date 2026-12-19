@@ -20,6 +20,47 @@ const WALK_BASELINE = {
   capturedAt: '2026-11-01T00:00:00Z',
 };
 
+test('s’troll calibration is 4 steps: stand, lean forward, lean right, walk', async () => {
+  const s = setupImu({ autoDesk: false });
+  await flush();
+  s.connected('top'); s.connected('bottom');
+  const hold = ({ topRoll = 0, topPitch = 0 } = {}, ms, walking = false) => {
+    for (let t = 0, i = 0; t < ms; t += 100, i++) {
+      const az = walking ? (i % 2 ? 1.4 : 0.6) : 1;
+      s.onData('top', imuPacket({ roll: topRoll, pitch: topPitch, az }));
+      s.onData('bottom', imuPacket({ az }));
+      s.clock.advance(100);
+    }
+    s.rerender();
+  };
+  const step = (n, pose, seconds, walking) => {
+    s.ctx().startWalkCalibrationStep(n);
+    s.rerender();
+    hold(pose, seconds * SEC + 200, walking);
+    s.clock.advance(1600);
+    s.rerender();
+  };
+  step(1, {}, 3);
+  step(2, { topRoll: -20 }, 3);
+  step(3, { topPitch: 12 }, 3);
+  assert.equal(s.ctx().walkBaseline, null, 'not saved before the walking step');
+  step(4, {}, 10, true);
+  await flush();
+
+  const cal = s.ctx().walkCalibration;
+  assert.deepEqual(cal.stepComplete, [true, true, true, true]);
+  assert.equal(cal.isComplete, true);
+  assert.equal(cal.lowConfidenceStep, null);
+  const b = s.ctx().walkBaseline;
+  assert.ok(Math.abs(b.maxForwardDeg - 20) < 0.05 && Math.abs(b.maxRightDeg - 12) < 0.05);
+  assert.equal(b.sagittalSign, -1);
+  assert.equal(b.lateralSign, 1);
+  assert.equal('maxBackwardDeg' in b, false, 'back / left leans are no longer captured');
+  assert.equal('maxLeftDeg' in b, false);
+  assert.ok(b.walkingMotionG > b.stillMotionG);
+  assert.ok(s.storage.store.has('sup_walk_baseline_v2'));
+});
+
 const calibratedStorage = () =>
   fakeAsyncStorage({ sup_walk_baseline_v2: JSON.stringify(WALK_BASELINE) });
 
