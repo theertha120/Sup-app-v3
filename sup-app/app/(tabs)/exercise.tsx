@@ -178,7 +178,7 @@ export default function ExerciseLogScreen() {
         </View>)}
       </View>
     </ScrollView>
-    {editor && userId && <WorkoutForm key={userId} initial={editor.initial} editing={!!editor.id} history={workouts} onClose={() => setEditor(null)} onSave={save} />}
+    {editor && userId && <WorkoutForm key={userId} initial={editor.initial} defaultDate={selectedDay ?? undefined} editing={!!editor.id} history={workouts} onClose={() => setEditor(null)} onSave={save} />}
     <BrandAlert visible={!!deleting} title="Delete this workout?" message="This removes all exercises and the back-feeling rating in this workout." onRequestClose={() => setDeleting(null)} buttons={[
       { text: 'Keep workout', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { if (deleting) void remove(deleting); } },
     ]} />
