@@ -226,6 +226,17 @@ test('history shows every exercise type without category controls and day select
   assert.ok(!f.text().includes('Plank')); assert.ok(f.text().includes('Yoga'));
   f.press('Show all dates'); assert.ok(f.text().includes('Plank'));
 });
+test('workout cards show the local date and time logged, including for backdated workouts', async () => {
+  const f = screen();
+  f.history.push({ ...f.history[0], id: 'second', created_at: '2026-11-16T08:30:00Z' });
+  await flush(); f.render();
+  for (const row of f.history) {
+    const date = new Date(row.created_at);
+    const label = `${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+    assert.ok(f.text().includes(label));
+    assert.ok(f.nodes().some(node => node.props.accessibilityLabel?.includes(`logged ${label}`)));
+  }
+});
 test('save and edit update history and clear the date filter', async () => {
   const f = screen(); await flush(); f.render(); f.press('+ Log exercise');
   await f.nodes().find(node => node.type === 'WorkoutForm').props.onSave(input()); f.render();
