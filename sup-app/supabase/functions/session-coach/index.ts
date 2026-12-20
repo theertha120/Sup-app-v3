@@ -30,6 +30,12 @@ interface SessionInsightData {
   dailySummary: string | null;
 }
 
+interface SquatInsightData {
+  formCounts: Record<string, number | undefined>;
+  previousUpdates: string[];
+  dailySummary: string | null;
+}
+
 interface SessionComparisonMetric {
   label: string;
   current: string;
@@ -55,6 +61,7 @@ interface SessionSummaryData {
 
 type RequestBody =
   | { kind: "insight"; data: SessionInsightData }
+  | { kind: "squat_insight"; data: SquatInsightData }
   | { kind: "summary"; data: SessionSummaryData };
 
 interface CoachResult {
@@ -147,6 +154,46 @@ function uprightPct(shares: StateShare[]): number {
 }
 
 // ─── Prompts ────────────────────────────────────────────────────────────────────
+
+function squatInsight(data: SquatInsightData): { prompt: string; color: InsightColor } {
+  const counts = Object.entries(STATE_LABEL).map(([state, label]) => {
+    const n = data.formCounts?.[state];
+    return { state, label: state === "transition" ? "transition (no clear classification)" : label,
+      count: typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0 };
+  });
+  const total = counts.reduce((sum, item) => sum + item.count, 0);
+  const upright = counts.find(item => item.state === "upright")!.count;
+  const fraction = total ? upright / total : 0;
+  const color: InsightColor = total < 5 ? "yellow" : fraction >= 0.7 ? "green" : fraction < 0.3 ? "red" : "yellow";
+  const breakdown = counts.filter(item => item.count).map(item => `  - ${item.label}: ${item.count} squats (${Math.round(item.count / total * 100)}%)`).join("\n");
+  const common = counts.filter(item => item.state !== "upright" && item.state !== "transition" && item.count)
+    .sort((a, b) => b.count - a.count)[0];
+  const previous = Array.isArray(data.previousUpdates) ? data.previousUpdates : [];
+  const prompt = `
+You are s'kipper, the friendly posture coach in the s'up app. The user has requested an s'update during their current s'quat session.
+
+Use only the current session data below. Do not describe it as the user's full day or compare it with another session unless a comparison is explicitly provided.
+
+Current session:
+- Completed squats: ${total}
+- Squats classified as good alignment: ${upright}${total ? ` (${Math.round(fraction * 100)}%)` : " (percentage unavailable)"}
+- Back-form breakdown by completed squat:\n${breakdown || "  - no completed squats"}
+- Most common non-upright classification: ${common ? `${common.label} (${common.count} squats)` : "none recorded"}
+- Previous s'updates in this session: ${previous.length ? previous.join("\n") : "none"}
+- Today's focus, if available: ${data.dailySummary || "not available"}
+
+Each completed squat is assigned the back-form classification observed for most of that squat. Percentages describe the share of completed squats, not time spent in each posture. The sensors track back orientation; they do not measure squat depth, knee position, strength, pain or injury risk. Treat the readings as estimates, not a diagnosis or a complete assessment of technique.
+
+Write a warm, direct update in 2–3 short sentences. Acknowledge what the user has done using the number of completed squats or their good-alignment share. If the data shows a recurring non-upright pattern, mention the most common one without implying every rep had it. Give one simple actionable cue for the next few squats relevant to that pattern, such as keeping weight even on both feet for a repeated side tilt, or moving only as far as they can maintain a comfortable, controlled back position for repeated rounding.
+
+If there are no completed squats, say there is not enough data yet and encourage a few comfortable reps; do not invent a percentage or pattern. With fewer than 5 reps, keep feedback tentative and avoid treating a pattern as conclusive. Avoid repeating previous updates. Only say the user improved or followed a suggestion if the supplied data supports a comparison. Mention today's focus only if relevant.
+
+Use lowercase except proper nouns and the standalone word "I". Address the user as "you". Be encouraging, specific and non-judgmental. Use a real number when completed-rep data is available. No headings, bullet points, emojis or em dashes in the message. Do not make medical claims or infer pain, injury or body parts the sensors do not measure. Do not claim the user is safe, unsafe, injured or using perfect form.
+
+The color for this update is ${color}. With at least 5 reps, green means at least 70% good alignment, yellow means 30% to under 70%, and red means under 30%. Fewer than 5 reps are yellow.
+Respond only with a JSON object: {"color":"${color}","message":"your message here"}`.trim();
+  return { prompt, color };
+}
 
 function buildPromptInsight(data: SessionInsightData): string {
   const shares = stateShares(data.sessionStats);
@@ -306,12 +353,14 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const prompt = body.kind === "insight"
-      ? buildPromptInsight(body.data)
-      : buildPromptSummary(body.data);
+    const squat = body.kind === "squat_insight" ? squatInsight(body.data) : null;
+    const prompt = body.kind === "insight" ? buildPromptInsight(body.data)
+      : body.kind === "summary" ? buildPromptSummary(body.data)
+      : squat!.prompt;
 
     const raw = await callClaude(prompt);
     const result = parseResult(raw);
+    if (squat) result.color = squat.color;
 
     return new Response(JSON.stringify(result), {
       headers: { "content-type": "application/json" },

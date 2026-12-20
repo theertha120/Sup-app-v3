@@ -1,6 +1,6 @@
 import { supabase } from "@/src/lib/supabase";
 import { captureFunctionError } from "@/src/lib/sentry";
-import { AIProvider, InsightColor, SessionInsightData, SessionInsightResult, SessionSummaryData, SessionSummaryResult } from "./aiProvider";
+import { AIProvider, InsightColor, SessionInsightData, SessionInsightResult, SessionSummaryData, SessionSummaryResult, SquatInsightData } from "./aiProvider";
 
 // Prompt-building and the actual Claude call live server-side, in
 // supabase/functions/session-coach — an EXPO_PUBLIC_* env var gets compiled
@@ -16,8 +16,8 @@ import { AIProvider, InsightColor, SessionInsightData, SessionInsightResult, Ses
 // reintroduce a client-side ANTHROPIC_API_KEY read here.
 
 async function invokeCoach<TResult>(
-  kind: "insight" | "summary",
-  data: SessionInsightData | SessionSummaryData
+  kind: "insight" | "summary" | "squat_insight",
+  data: SessionInsightData | SessionSummaryData | SquatInsightData
 ): Promise<TResult> {
   const { data: result, error } = await supabase.functions.invoke("session-coach", {
     body: { kind, data },
@@ -39,6 +39,11 @@ function normaliseResult(result: { color?: string; message?: string }): { color:
 export const claudeProvider: AIProvider = {
   async getSessionInsight(data: SessionInsightData): Promise<SessionInsightResult> {
     const result = await invokeCoach<{ color?: string; message?: string }>("insight", data);
+    return normaliseResult(result);
+  },
+
+  async getSquatInsight(data: SquatInsightData): Promise<SessionInsightResult> {
+    const result = await invokeCoach<{ color?: string; message?: string }>("squat_insight", data);
     return normaliseResult(result);
   },
 

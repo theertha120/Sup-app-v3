@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadTs, miniReact, flush, fakeClock, fakeAsyncStorage, fakeSupabase, eqs } from './helpers/harness.mjs';
+
+function coach() {
+  let handler; const prompts = [];
+  loadTs('supabase/functions/session-coach/index.ts', { globals: {
+    Deno: { env: { get: () => 'test' }, serve: fn => { handler = fn; } },
+    fetch: async (_url, init) => {
+      prompts.push(JSON.parse(init.body).messages[0].content);
+      return new Response(JSON.stringify({ content: [{ text: '{"color":"green","message":"your update"}' }] }));
+    },
+  }});
+  return { prompts, async call(formCounts, previousUpdates = []) {
+    const response = await handler(new Request('https://example.test', { method: 'POST', body: JSON.stringify({
+      kind: 'squat_insight', data: { formCounts, previousUpdates, dailySummary: null },
+    }) }));
+    assert.equal(response.status, 200); return response.json();
+  }};
+}
+
+test('squat coach builds a rep-based prompt and enforces the 30% and 70% boundaries', async () => {
+  const c = coach();
+  for (const [good, other, color] of [[0, 0, 'yellow'], [0, 4, 'yellow'], [2, 8, 'red'], [3, 7, 'yellow'], [6, 4, 'yellow'], [7, 3, 'green']]) {
+    const result = await c.call({ upright: good, tilted_right: other }, ['previous squat update']);
+    assert.equal(result.color, color);
+  }
+  assert.match(c.prompts.at(-1), /Completed squats: 10/);
+  assert.match(c.prompts.at(-1), /good alignment: 7 \(70%\)/);
+  assert.match(c.prompts.at(-1), /tilting right: 3 squats \(30%\)/);
+  assert.match(c.prompts.at(-1), /previous squat update/);
+  assert.match(c.prompts.at(-1), /not time spent/);
+  assert.match(c.prompts[0], /percentage unavailable/);
+});
+
+function nodes(tree) {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...nodes(tree.props?.children)];
+}
+
+test('squat update sends only current reps and previous successful squat updates', async () => {
+  const hooks = miniReact(), calls = [], saved = [], toasts = [], clock = fakeClock(Date.UTC(2026, 11, 20));
+  const showToast = message => toasts.push(message);
+  const mod = loadTs('src/features/squat/SquatUpdate.tsx', { globals: clock, mocks: {
+    react: hooks.react,
+    'react-native': { Modal: 'Modal', Text: 'Text', View: 'View', StyleSheet: { create: x => x } },
+    '@react-native-async-storage/async-storage': fakeAsyncStorage(),
+    '../../components/ui/PressFeedback': { default: 'Button' },
+    '../../contexts/AuthContext': { useAuth: () => ({ userId: 'user-1' }) },
+    '../../contexts/ToastContext': { useToast: () => ({ showToast }) },
+    '../../lib/supabase': { supabase: { auth: { getUser: async () => ({ data: { user: null } }) } } },
+    '../../services/ai/claudeProvider': { claudeProvider: { getSquatInsight: async data => { calls.push(data); return { message: `update ${calls.length}`, color: 'yellow' }; } } },
+    '../../services/posture/s_updatesService': { sUpdatesService: {
+      getTodaySUpdates: async () => [], getRecentSUpdates: async () => [],
+      saveSUpdate: async (...args) => saved.push(args),
+    } },
+  }});
+  const mounted = hooks.mount(() => mod.default({ active: true, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
+  let tree = mounted.render(); await flush(); tree = mounted.render();
+  const press = label => nodes(tree).find(n => n.props?.accessibilityLabel === label).props.onPress();
+  press("s'update"); await flush(); tree = mounted.render();
+  assert.deepEqual(calls[0], { formCounts: { upright: 1, tilted_right: 1 }, previousUpdates: [], dailySummary: null });
+  assert.deepEqual(saved[0], ['user-1', 'update 1', 'yellow', undefined, 'squat']);
+  assert.ok(nodes(tree).some(n => n.props?.accessibilityLabel === "s'quat s'update history"));
+  press("close s'update"); tree = mounted.render();
+  press("s'update"); await flush(); tree = mounted.render();
+  assert.equal(calls.length, 1); assert.match(toasts[0], /you can s'update again at/);
+  clock.advance(2 * 60 * 60 * 1000);
+  press("s'update"); await flush(); tree = mounted.render();
+  assert.deepEqual(calls[1].previousUpdates, ['update 1']);
+  mounted.unmount();
+});
+
+test('saved update history filters squat and desk records by account and mode', async () => {
+  const fake = fakeSupabase(() => ({ data: [], error: null }));
+  const { sUpdatesService } = loadTs('src/services/posture/s_updatesService.ts', { mocks: { '@/src/lib/supabase': fake.module } });
+  await sUpdatesService.getTodaySUpdates('user-1', 'squat');
+  await sUpdatesService.getTodaySUpdates('user-1');
+  await sUpdatesService.getRecentSUpdates('user-1', 1, 'squat');
+  assert.deepEqual(fake.queries.map(q => eqs(q)), [
+    { user_id: 'user-1', mode: 'squat' }, { user_id: 'user-1', mode: 'desk' }, { user_id: 'user-1', mode: 'squat' },
+  ]);
+});
