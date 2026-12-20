@@ -25,6 +25,12 @@ test('squat cycles run separately from desk and stroll, end preserves summary',a
  s.ctx().endMode();s.rerender();s.cycle();assert.equal(s.ctx().activeMode,null);assert.equal(s.ctx().squat.reading.cycles.length,1);
  s.ctx().startMode('squat');s.rerender();s.rerender();assert.equal(s.ctx().squat.reading,null);
 });
+test('ending a signed-in squat session generates a squat coach summary',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();
+ s.ctx().endMode();s.rerender();await flush();s.rerender();
+ assert.equal(s.ctx().squat.coachSummary?.status,'ready');
+ assert.equal(s.ctx().squat.coachSummary?.message,'squat summary');
+});
 test('disconnect and stale packets cannot complete an interrupted cycle',async()=>{
  const s=await setup();s.ctx().startMode('squat');s.rerender();s.stream(600);s.stream(1000,-40);
  s.dropped('bottom');s.rerender();s.clock.advance(2000);s.rerender();assert.equal(s.ctx().squat.available,false);

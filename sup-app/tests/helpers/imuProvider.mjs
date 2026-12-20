@@ -56,6 +56,7 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
         rebuildSquatDaily: async snapshot => { calls.squatRebuild.push(structuredClone(snapshot)); },
         logSquatWorkout: async () => {},
       },
+      '../../services/ai/claudeProvider': { claudeProvider: { getSquatSummary: async () => ({ message: 'squat summary', color: 'yellow' }) } },
       '../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },
       // Same fake, as imported by the s'quat sync hook (src/features/squat).
       '../../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },

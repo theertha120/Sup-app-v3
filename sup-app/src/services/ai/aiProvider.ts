@@ -40,6 +40,7 @@ export interface SessionSummaryResult {
 export interface AIProvider {
   getSessionInsight(data: SessionInsightData): Promise<SessionInsightResult>;
   getSquatInsight(data: SquatInsightData): Promise<SessionInsightResult>;
+  getSquatSummary(data: SquatInsightData): Promise<SessionSummaryResult>;
   getSessionSummary(data: SessionSummaryData): Promise<SessionSummaryResult>;
 }
 

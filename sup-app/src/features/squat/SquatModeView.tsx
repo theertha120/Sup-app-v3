@@ -33,8 +33,8 @@ export default function SquatModeView({ onStart }: {
       <PressFeedback style={[styles.button, !canStart && { opacity: 0.4 }]} disabled={!canStart} onPress={onStart}><Text style={styles.buttonText}>{activeMode ? 'switch to s’quat' : 'start s’quat'}</Text></PressFeedback>
       {!canStart && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
     </> : null}
-    <SquatUpdate active={running} cycles={r?.ready ? r.cycles : []} />
-    {!running && !!r?.cycles.length && <SquatSessionSummary cycles={r.cycles}/>}
+    <SquatUpdate active={running} cycles={r?.ready ? r.cycles : []} onUpdate={squat.recordUpdate} />
+    {!running && (!!r?.cycles.length || squat.coachSummary) && <SquatSessionSummary cycles={r?.cycles ?? []} coachSummary={squat.coachSummary} />}
     {!!squat.syncError && <Text style={styles.note}>{squat.syncError}</Text>}
     {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
   </View>;

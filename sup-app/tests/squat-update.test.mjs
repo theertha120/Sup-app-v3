@@ -11,9 +11,9 @@ function coach() {
       return new Response(JSON.stringify({ content: [{ text: '{"color":"green","message":"your update"}' }] }));
     },
   }});
-  return { prompts, async call(formCounts, previousUpdates = []) {
+  return { prompts, async call(formCounts, previousUpdates = [], kind = 'squat_insight') {
     const response = await handler(new Request('https://example.test', { method: 'POST', body: JSON.stringify({
-      kind: 'squat_insight', data: { formCounts, previousUpdates, dailySummary: null },
+      kind, data: { formCounts, previousUpdates, dailySummary: null },
     }) }));
     assert.equal(response.status, 200); return response.json();
   }};
@@ -31,6 +31,40 @@ test('squat coach builds a rep-based prompt and enforces the 30% and 70% boundar
   assert.match(c.prompts.at(-1), /previous squat update/);
   assert.match(c.prompts.at(-1), /not time spent/);
   assert.match(c.prompts[0], /percentage unavailable/);
+});
+
+test('squat summary uses the end-of-session prompt and the same color boundaries', async () => {
+  const c = coach();
+  assert.equal((await c.call({ upright: 3, tilted_right: 7 }, ['earlier update'], 'squat_summary')).color, 'yellow');
+  assert.match(c.prompts[0], /just ended a s'quat session/);
+  assert.match(c.prompts[0], /end-of-session summary in 2–4 short sentences/);
+  assert.match(c.prompts[0], /cue for the next session/);
+  assert.match(c.prompts[0], /earlier update/);
+  assert.equal((await c.call({ upright: 2, tilted_right: 8 }, [], 'squat_summary')).color, 'red');
+  assert.equal((await c.call({}, [], 'squat_summary')).color, 'yellow');
+});
+
+test('ending a squat sends the finished session and ignores a late reply after a new session starts', async () => {
+  const hooks = miniReact(), calls = []; let finish;
+  const mod = loadTs('src/features/squat/useSquatCoachSummary.ts', { mocks: {
+    react: hooks.react,
+    '../../services/ai/claudeProvider': { claudeProvider: { getSquatSummary: data => { calls.push(data); return new Promise(resolve => { finish = resolve; }); } } },
+  }});
+  let active = false;
+  const mounted = hooks.mount(() => mod.useSquatCoachSummary(active, 'user-1'));
+  mounted.render(); active = true; let result = mounted.render();
+  result.recordCycles([{ form: 'upright' }, { form: 'tilted_right' }]);
+  result.recordUpdate('earlier squat update');
+  active = false; mounted.render();
+  assert.deepEqual(calls[0], { formCounts: { upright: 1, tilted_right: 1 }, previousUpdates: ['earlier squat update'], dailySummary: null });
+  active = true; mounted.render();
+  finish({ color: 'yellow', message: 'old summary' }); await flush();
+  result = mounted.render(); assert.equal(result.summary, null);
+  active = false; mounted.render();
+  assert.deepEqual(calls[1].formCounts, {});
+  finish({ color: 'yellow', message: 'no reps yet' }); await flush();
+  result = mounted.render(); assert.equal(result.summary.message, 'no reps yet');
+  mounted.unmount();
 });
 
 function nodes(tree) {
@@ -56,7 +90,7 @@ test('squat update sends only current reps and previous successful squat updates
       saveSUpdate: async (...args) => saved.push(args),
     } },
   }});
-  const mounted = hooks.mount(() => mod.default({ active: true, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
+  const mounted = hooks.mount(() => mod.default({ active: true, onUpdate() {}, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
   let tree = mounted.render(); await flush(); tree = mounted.render();
   const press = label => nodes(tree).find(n => n.props?.accessibilityLabel === label).props.onPress();
   press("s'update"); await flush(); tree = mounted.render();

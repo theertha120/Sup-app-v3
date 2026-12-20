@@ -16,7 +16,7 @@ import { AIProvider, InsightColor, SessionInsightData, SessionInsightResult, Ses
 // reintroduce a client-side ANTHROPIC_API_KEY read here.
 
 async function invokeCoach<TResult>(
-  kind: "insight" | "summary" | "squat_insight",
+  kind: "insight" | "summary" | "squat_insight" | "squat_summary",
   data: SessionInsightData | SessionSummaryData | SquatInsightData
 ): Promise<TResult> {
   const { data: result, error } = await supabase.functions.invoke("session-coach", {
@@ -44,6 +44,11 @@ export const claudeProvider: AIProvider = {
 
   async getSquatInsight(data: SquatInsightData): Promise<SessionInsightResult> {
     const result = await invokeCoach<{ color?: string; message?: string }>("squat_insight", data);
+    return normaliseResult(result);
+  },
+
+  async getSquatSummary(data: SquatInsightData): Promise<SessionSummaryResult> {
+    const result = await invokeCoach<{ color?: string; message?: string }>("squat_summary", data);
     return normaliseResult(result);
   },
 

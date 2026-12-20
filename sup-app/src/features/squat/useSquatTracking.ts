@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSquatSessionSync } from './useSquatSessionSync';
+import { useSquatCoachSummary } from './useSquatCoachSummary';
 import { POSTURE_LABELS, type ParsedIMU } from '../../lib/imuParser';
 import { createSquatTracker, type SquatReading } from './squatTracker';
 import {
@@ -15,6 +16,7 @@ const STORAGE_KEY = 'sup_squat_baseline_v2';
 
 export function useSquatTracking(active: boolean, userId: string | null = null) {
   const { onReading: syncReading, interrupt: interruptSync, syncError } = useSquatSessionSync(active, userId);
+  const { summary: coachSummary, recordCycles, recordUpdate } = useSquatCoachSummary(active, userId);
   const sessionKey = `sup_squat_last_session_v1:${userId ?? 'guest'}`;
   const [baseline, setBaseline] = useState<SquatBaseline | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -160,6 +162,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     if (refs.current.active && tracker.current) {
       const next = tracker.current.update(top,bottom,now);
       setReading(next);
+      recordCycles(next.cycles);
       syncReading(next.cycles, now);
       // Save completed reps immediately, not only when the user taps End.
       if (next.cycles.length > savedCycles.current) {
@@ -171,7 +174,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
           .catch(() => { if (alive.current && refs.current.sessionKey === key) setSessionError('could not save this squat session on your phone.'); });
       }
     }
-  }, [interrupt, syncReading]);
+  }, [interrupt, syncReading, recordCycles]);
   const captureStep = useCallback((index = step) => {
     if (!loaded || !available || refs.current.active || capture.current || index < 0 || index >= SQUAT_STEPS.length) return;
     const prerequisite = calibrationPrerequisite(refs.current.captures,index);
@@ -187,7 +190,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
-  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,
+  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,
     captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
 }

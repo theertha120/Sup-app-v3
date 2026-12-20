@@ -62,6 +62,7 @@ interface SessionSummaryData {
 type RequestBody =
   | { kind: "insight"; data: SessionInsightData }
   | { kind: "squat_insight"; data: SquatInsightData }
+  | { kind: "squat_summary"; data: SquatInsightData }
   | { kind: "summary"; data: SessionSummaryData };
 
 interface CoachResult {
@@ -155,7 +156,7 @@ function uprightPct(shares: StateShare[]): number {
 
 // ─── Prompts ────────────────────────────────────────────────────────────────────
 
-function squatInsight(data: SquatInsightData): { prompt: string; color: InsightColor } {
+function squatInsight(data: SquatInsightData, summary = false): { prompt: string; color: InsightColor } {
   const counts = Object.entries(STATE_LABEL).map(([state, label]) => {
     const n = data.formCounts?.[state];
     return { state, label: state === "transition" ? "transition (no clear classification)" : label,
@@ -170,7 +171,7 @@ function squatInsight(data: SquatInsightData): { prompt: string; color: InsightC
     .sort((a, b) => b.count - a.count)[0];
   const previous = Array.isArray(data.previousUpdates) ? data.previousUpdates : [];
   const prompt = `
-You are s'kipper, the friendly posture coach in the s'up app. The user has requested an s'update during their current s'quat session.
+You are s'kipper, the friendly posture coach in the s'up app. ${summary ? "The user has just ended a s'quat session." : "The user has requested an s'update during their current s'quat session."}
 
 Use only the current session data below. Do not describe it as the user's full day or compare it with another session unless a comparison is explicitly provided.
 
@@ -184,9 +185,9 @@ Current session:
 
 Each completed squat is assigned the back-form classification observed for most of that squat. Percentages describe the share of completed squats, not time spent in each posture. The sensors track back orientation; they do not measure squat depth, knee position, strength, pain or injury risk. Treat the readings as estimates, not a diagnosis or a complete assessment of technique.
 
-Write a warm, direct update in 2–3 short sentences. Acknowledge what the user has done using the number of completed squats or their good-alignment share. If the data shows a recurring non-upright pattern, mention the most common one without implying every rep had it. Give one simple actionable cue for the next few squats relevant to that pattern, such as keeping weight even on both feet for a repeated side tilt, or moving only as far as they can maintain a comfortable, controlled back position for repeated rounding.
+${summary ? "Write a warm, direct end-of-session summary in 2–4 short sentences. Acknowledge the number of completed squats. Highlight good alignment using its count or percentage; if little went well, acknowledge the effort without inventing praise. Mention a recurring non-upright pattern if there is one, and give one practical cue for the next session." : "Write a warm, direct update in 2–3 short sentences. Acknowledge what the user has done using the number of completed squats or their good-alignment share. If the data shows a recurring non-upright pattern, mention the most common one without implying every rep had it. Give one simple actionable cue for the next few squats relevant to that pattern."} For example, suggest keeping weight even on both feet for a repeated side tilt, or moving only as far as they can maintain a comfortable, controlled back position for repeated rounding. Do not imply every rep had the pattern.
 
-If there are no completed squats, say there is not enough data yet and encourage a few comfortable reps; do not invent a percentage or pattern. With fewer than 5 reps, keep feedback tentative and avoid treating a pattern as conclusive. Avoid repeating previous updates. Only say the user improved or followed a suggestion if the supplied data supports a comparison. Mention today's focus only if relevant.
+If there are no completed squats, say there is not enough data and encourage a few comfortable reps ${summary ? "next time" : "when ready"}; do not invent a percentage or pattern. With fewer than 5 reps, keep feedback tentative and avoid treating a pattern as conclusive. Avoid repeating previous updates. Only say the user improved or followed a suggestion if the supplied data supports a comparison. Mention today's focus only if relevant.
 
 Use lowercase except proper nouns and the standalone word "I". Address the user as "you". Be encouraging, specific and non-judgmental. Use a real number when completed-rep data is available. No headings, bullet points, emojis or em dashes in the message. Do not make medical claims or infer pain, injury or body parts the sensors do not measure. Do not claim the user is safe, unsafe, injured or using perfect form.
 
@@ -353,7 +354,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const squat = body.kind === "squat_insight" ? squatInsight(body.data) : null;
+    const squat = body.kind === "squat_insight" || body.kind === "squat_summary" ? squatInsight(body.data, body.kind === "squat_summary") : null;
     const prompt = body.kind === "insight" ? buildPromptInsight(body.data)
       : body.kind === "summary" ? buildPromptSummary(body.data)
       : squat!.prompt;

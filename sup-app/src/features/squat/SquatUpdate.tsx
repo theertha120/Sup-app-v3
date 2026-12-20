@@ -15,7 +15,7 @@ import type { SquatCycle } from './squatTracker';
 const borders: Record<InsightColor, string> = { green: '#55A96C', yellow: '#D6A43A', red: '#D96969' };
 const COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
-export default function SquatUpdate({ cycles, active }: { cycles: SquatCycle[]; active: boolean }) {
+export default function SquatUpdate({ cycles, active, onUpdate }: { cycles: SquatCycle[]; active: boolean; onUpdate: (message: string) => void }) {
   const { userId } = useAuth();
   const { showToast } = useToast();
   const [visible, setVisible] = useState(false);
@@ -81,6 +81,7 @@ export default function SquatUpdate({ cycles, active }: { cycles: SquatCycle[]; 
       setMessage(result.message); setColor(result.color);
       if (result.message) {
         previous.current.push(result.message);
+        onUpdate(result.message);
         const saved: SUpdate = { user_id: userId, text: result.message, color: result.color, mode: 'squat', created_at: new Date().toISOString() };
         setHistory(rows => [saved, ...rows]);
         void sUpdatesService.saveSUpdate(userId, result.message, result.color, undefined, 'squat')
