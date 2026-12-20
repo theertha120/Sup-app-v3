@@ -35,8 +35,8 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
   };
   const strollSync = {
     startStroll: async (uid, startedAt) => { calls.strollStart.push({ uid, startedAt }); return uid ? `stroll-${++strollSeq}` : null; },
-    snapshotStroll: async (id, agg) => { calls.strollSnapshot.push({ id, agg: structuredClone(agg) }); },
-    endStroll: async (id, agg, endedAt) => { calls.strollEnd.push({ id, agg: structuredClone(agg), endedAt }); },
+    snapshotStroll: async (id, agg) => { calls.strollSnapshot.push({ id, agg: structuredClone(agg) }); return true; },
+    endStroll: async (id, agg, endedAt) => { calls.strollEnd.push({ id, agg: structuredClone(agg), endedAt }); return true; },
     rebuildStrollDaily: async (uid, dateKey) => { calls.strollRebuild.push([uid, dateKey]); },
   };
   const appStateListeners = new Set();
