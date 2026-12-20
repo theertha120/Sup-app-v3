@@ -54,6 +54,7 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
       './squatSyncService': {
         saveSquatSession: async snapshot => { calls.squatSave.push(structuredClone(snapshot)); },
         rebuildSquatDaily: async snapshot => { calls.squatRebuild.push(structuredClone(snapshot)); },
+        logSquatWorkout: async () => {},
       },
       '../services/xp/xpService': { syncDayXp: async (uid, dateKey) => { calls.xp.push([uid, dateKey]); return null; } },
       // Same fake, as imported by the s'quat sync hook (src/features/squat).

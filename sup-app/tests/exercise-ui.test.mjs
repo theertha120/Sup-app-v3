@@ -257,6 +257,12 @@ test('workout cards show the local date and time logged, including for backdated
     assert.ok(f.nodes().some(node => node.props.accessibilityLabel?.includes(`logged ${label}`)));
   }
 });
+test('automatic squat entries show an estimated form score instead of a self-reported feeling', async () => {
+  const f = screen(); f.history[0].source = 'squat';
+  await flush(); f.render();
+  assert.ok(f.text().includes('Estimated form score'));
+  assert.ok(!f.text().includes('Back felt'));
+});
 test('save and edit update history and clear the date filter', async () => {
   const f = screen(); await flush(); f.render(); f.press('+ Log exercise');
   await f.nodes().find(node => node.type === 'WorkoutForm').props.onSave(input()); f.render();

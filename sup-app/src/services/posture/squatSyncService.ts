@@ -41,6 +41,22 @@ export async function saveSquatSession(session: SquatSessionSnapshot): Promise<v
   if (error) throw error;
 }
 
+/** Create one exercise entry per completed session, without overwriting user edits on retry. */
+export async function logSquatWorkout(session: SquatSessionSnapshot): Promise<void> {
+  if (!session.completed || session.squatCount === 0) return;
+  const values: number[] = [];
+  for (let remaining = session.squatCount; remaining > 0; remaining -= 10000) values.push(Math.min(remaining, 10000));
+  if (values.length > 50) throw new Error('Squat count exceeds exercise log limit');
+  const upright = Math.max(0, Math.min(session.squatCount, session.formCounts.upright ?? 0));
+  const score = 1 + Math.round(4 * upright / session.squatCount);
+  const { error } = await supabase.from('exercise_workouts').upsert({
+    id: session.id, user_id: session.userId, performed_on: session.date,
+    back_feeling: score, source: 'squat', created_at: new Date(session.savedAt).toISOString(),
+    exercises: [{ name: 'Squat', category: 'strength', unit: 'reps', values }],
+  }, { onConflict: 'id', ignoreDuplicates: true });
+  if (error) throw error;
+}
+
 /** Recompute, never increment: retries and replacement snapshots cannot add reps twice. */
 export async function rebuildSquatDaily(session: SquatSessionSnapshot): Promise<void> {
   const formCounts = filledSquatForms({});

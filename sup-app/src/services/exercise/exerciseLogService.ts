@@ -1,7 +1,7 @@
 import { supabase } from '@/src/lib/supabase';
 import { validateWorkout, type Workout, type WorkoutInput } from '@/src/features/exercise/model';
 
-const COLUMNS = 'id,user_id,performed_on,back_feeling,exercises,created_at';
+const COLUMNS = 'id,user_id,performed_on,back_feeling,exercises,created_at,source';
 export async function fetchWorkouts(userId: string): Promise<Workout[]> {
   // Page through history instead of silently dropping entries at the API row limit.
   const workouts: Workout[] = [];
@@ -21,6 +21,7 @@ export async function saveWorkout(userId: string, input: WorkoutInput, id?: stri
     performed_on: input.performed_on,
     back_feeling: input.back_feeling,
     exercises: input.exercises.map(exercise => ({ ...exercise, name: exercise.name.trim() })),
+    source: 'manual',
   };
   const query = id
     ? supabase.from('exercise_workouts').update(payload).eq('id', id).eq('user_id', userId)

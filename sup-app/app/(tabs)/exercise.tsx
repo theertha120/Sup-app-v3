@@ -166,7 +166,7 @@ export default function ExerciseLogScreen() {
                 </View>
               </View>
               {workout.exercises.map((exercise, index) => <View key={index} style={[s.between, { alignItems: 'flex-start' }]}><Text style={[s.text, { flex: 1 }]}>{exercise.name}</Text><Text style={[s.label, { flex: 1, textAlign: 'right', lineHeight: 21 }]}>{formatAmount(exercise)}</Text></View>)}
-              <View style={styles.feeling}><Text style={s.muted}>Back felt</Text><Text style={[s.label, { color: purple }]}>{workout.back_feeling}/5 · {FEELINGS[workout.back_feeling - 1]}</Text></View>
+              <View style={styles.feeling}><Text style={s.muted}>{workout.source === 'squat' ? 'Estimated form score' : 'Back felt'}</Text><Text style={[s.label, { color: purple }]}>{workout.back_feeling}/5{workout.source === 'squat' ? '' : ` · ${FEELINGS[workout.back_feeling - 1]}`}</Text></View>
               {actions?.id === workout.id && <View style={[s.row, { flexWrap: 'wrap' }]}>
                 <Button label="Edit" secondary onPress={() => { setActions(null); setEditor({ id: workout.id, initial: workout }); }} />
                 <Button label="Log again" secondary onPress={() => { setActions(null); setEditor({ initial: repeatWorkout(workout) }); }} />
