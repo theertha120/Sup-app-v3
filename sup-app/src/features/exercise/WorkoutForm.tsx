@@ -12,12 +12,12 @@ const draft = (exercise: ExerciseEntry): DraftEntry => ({ ...exercise,
   values: exercise.values.map(String), count: String(exercise.values.length),
   individual: !exercise.values.every(value => value === exercise.values[0]),
 });
-export function WorkoutForm({ initial, editing, history, onClose, onSave }: {
-  initial?: WorkoutInput; editing: boolean; history: Workout[];
+export function WorkoutForm({ initial, defaultDate, editing, history, onClose, onSave }: {
+  initial?: WorkoutInput; defaultDate?: string; editing: boolean; history: Workout[];
   onClose: () => void; onSave: (input: WorkoutInput) => Promise<void>;
 }) {
   const insets = useSafeAreaInsets();
-  const [date, setDate] = useState(initial?.performed_on ?? toLocalDateKey());
+  const [date, setDate] = useState(initial?.performed_on ?? defaultDate ?? toLocalDateKey());
   const [feeling, setFeeling] = useState(initial?.back_feeling ?? 0);
   const [entries, setEntries] = useState<DraftEntry[]>(() => initial?.exercises.map(draft) ?? []);
   const [picker, setPicker] = useState(!initial);

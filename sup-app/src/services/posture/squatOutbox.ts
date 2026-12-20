@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { POSTURE_LABELS } from '../../lib/imuParser';
-import { saveSquatSession, rebuildSquatDaily, type SquatSessionSnapshot } from './squatSyncService';
+import { saveSquatSession, rebuildSquatDaily, logSquatWorkout, type SquatSessionSnapshot } from './squatSyncService';
 
 interface Entry { session: SquatSessionSnapshot; dirty: boolean }
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -72,6 +72,7 @@ export function createSquatOutbox(userId: string, onCompletedSaved?: (session: S
       if (stopped) return;
       // Wait for the session write before rebuilding its day, including retries.
       await rebuildSquatDaily(entry.session);
+      if (entry.session.completed) await logSquatWorkout(entry.session);
       if (entry.session.completed) onCompletedSaved?.(entry.session);
       if (entries[entry.session.id] === entry) {
         if (entry.session.completed) delete entries[entry.session.id];

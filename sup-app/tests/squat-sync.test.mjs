@@ -9,13 +9,14 @@ function service(respond,user={id:'user-1'}) {
  const mod=loadTs('src/services/posture/squatSyncService.ts',{mocks:{'@/src/lib/supabase':fake.module}});
  return {...mod,...fake};
 }
-function outbox(storage=fakeAsyncStorage(), save=async()=>{}, daily=async()=>{}) {
+function outbox(storage=fakeAsyncStorage(), save=async()=>{}, daily=async()=>{}, log=async()=>{}) {
  const calls=[];
  const mod=loadTs('src/services/posture/squatOutbox.ts',{mocks:{
   '@react-native-async-storage/async-storage':storage,
   './squatSyncService':{
    saveSquatSession:async s=>{calls.push(['save',structuredClone(s)]);await save(s);},
    rebuildSquatDaily:async s=>{calls.push(['daily',structuredClone(s)]);await daily(s);},
+   logSquatWorkout:async s=>{await log(s);},
   },}});
  return {storage,calls,create:()=>mod.createSquatOutbox('user-1'),...mod};
 }
@@ -33,6 +34,28 @@ test('session upsert uses stable ID, rep counts and only columns in the supplied
 test('account mismatch blocks session writes and database errors are retriable',async()=>{
  const other=service(undefined,{id:'user-2'});await assert.rejects(other.saveSquatSession(session));assert.equal(other.queries.length,0);
  const fail=service(()=>({error:new Error('offline')}));await assert.rejects(fail.saveSquatSession(session),/offline/);
+});
+test('completed squat sessions create a retry-safe exercise log with an estimated score',async()=>{
+ const s=service();
+ await s.logSquatWorkout(session);
+ await s.logSquatWorkout({...session,completed:true,squatCount:0,formCounts:{}});
+ assert.equal(s.queries.length,0);
+ await s.logSquatWorkout({...session,completed:true});
+ const q=s.queries[0], row=opArg(q,'upsert');
+ assert.equal(q.table,'exercise_workouts');assert.equal(row.id,id);assert.equal(row.source,'squat');
+ assert.equal(row.performed_on,session.date);assert.equal(row.created_at,new Date(session.savedAt).toISOString());
+ assert.equal(row.back_feeling,4);assert.equal(row.exercises[0].name,'Squat');assert.equal(row.exercises[0].values[0],3);
+ assert.equal(q.ops.find(o=>o[0]==='upsert')[2].ignoreDuplicates,true);
+ const worst=service();await worst.logSquatWorkout({...session,completed:true,formCounts:{tilted_left:3}});
+ assert.equal(opArg(worst.queries[0],'upsert').back_feeling,1);
+ const best=service();await best.logSquatWorkout({...session,completed:true,formCounts:{upright:3}});
+ assert.equal(opArg(best.queries[0],'upsert').back_feeling,5);
+ for (const [upright, score] of [[1, 2], [2, 3], [3, 4]]) {
+  const partial=service();await partial.logSquatWorkout({...session,completed:true,squatCount:4,formCounts:{upright}});
+  assert.equal(opArg(partial.queries[0],'upsert').back_feeling,score);
+ }
+ const failed=service(()=>({error:new Error('offline')}));
+ await assert.rejects(failed.logSquatWorkout({...session,completed:true}),/offline/);
 });
 test('daily totals are rebuilt from all sessions by start-day bounds, not incremented',async()=>{
  const s=service(q=>q.table==='squat_sessions'?{data:[
@@ -74,6 +97,15 @@ test('daily failure retains the final snapshot until the session and daily write
  await box.enqueue({...session,completed:true});await assert.rejects(box.flush());
  assert.equal(JSON.parse(s.storage.store.get(key)).entries.length,1);
  failed=false;await box.flush();assert.deepEqual(s.calls.map(c=>c[0]),['save','daily','save','daily']);
+ assert.deepEqual(JSON.parse(s.storage.store.get(key)).entries,[]);
+});
+test('a failed exercise log stays in the outbox and is retried before completion',async()=>{
+ let fail=true, attempts=0;
+ const s=outbox(undefined,undefined,undefined,async()=>{attempts++;if(fail)throw new Error('log failed');});
+ const box=s.create();await box.enqueue({...session,completed:true});
+ await assert.rejects(box.flush(),/log failed/);
+ assert.equal(JSON.parse(s.storage.store.get(key)).entries.length,1);
+ fail=false;await box.flush();assert.equal(attempts,2);
  assert.deepEqual(JSON.parse(s.storage.store.get(key)).entries,[]);
 });
 test('a final snapshot arriving during a network request is written last with no duplicate IDs',async()=>{

@@ -515,7 +515,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   //   every 20s + on backgrounding → snapshotStroll
   //   every packet → watchdog notification pushed out + phone record saved
   //                  (strollPacket), so a killed app can resume the same row
-  //   end    → endStroll, then stroll_daily rebuilt 5s later (finalizeStroll)
+  //   end    → endStroll, then stroll_daily rebuilt after the save (finalizeStroll)
   //   data stalls → ended and saved (stall check below)
   // stroll_sessions row for the running s'troll (see strollSyncService.ts).
   const strollIdRef         = useRef<string | null>(null);
@@ -539,13 +539,15 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     avgInstantScore: ws.walkingMs > 0 ? ws.scoreSumMs / ws.walkingMs : null,
   });
 
-  // Rebuild stroll_daily (by the day the s'troll STARTED) once endStroll has
-  // had time to write — same 5s delay as s'it — then sync that day's XP.
-  const scheduleStrollDailyRebuild = (uid: string, startedAt: number) => {
-    setTimeout(() => {
-      const dateKey = toLocalDateKey(new Date(startedAt));
-      void strollSync.rebuildStrollDaily(uid, dateKey).then(() => syncDayXp(uid, dateKey));
-    }, 5000);
+  // Rebuild daily totals and sync XP after a successful save.
+  const rebuildAfterStrollSave = (uid: string, startedAt: number, save: Promise<boolean>) => {
+    void save.then(async saved => {
+      if (saved) {
+        const dateKey = toLocalDateKey(new Date(startedAt));
+        await strollSync.rebuildStrollDaily(uid, dateKey);
+        await syncDayXp(uid, dateKey);
+      }
+    }).catch(error => captureError(error, "stroll-save-and-rebuild"));
   };
 
   const persistActiveStroll = () => {
@@ -592,8 +594,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       const ended = endedStrollRef.current;
       if (ended?.startedAt === startedAt) {
         endedStrollRef.current = null;
-        void strollSync.endStroll(id, ended.agg);
-        scheduleStrollDailyRebuild(uid, startedAt);
+        rebuildAfterStrollSave(uid, startedAt, strollSync.endStroll(id, ended.agg));
       }
     });
   };
@@ -604,7 +605,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     if (!ws) return;
     const id = strollIdRef.current;
     if (!id) { ensureStrollRow(); return; }
-    void strollSync.snapshotStroll(id, strollAggregates(ws));
+    const saved = strollSync.snapshotStroll(id, strollAggregates(ws));
+    if (userIdRef.current) rebuildAfterStrollSave(userIdRef.current, ws.startedAt, saved);
     persistActiveStroll();
   };
 
@@ -634,8 +636,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     const uid = userIdRef.current;
     if (id) {
       sentryBreadcrumb("stroll session ended", { strollId: id });
-      void strollSync.endStroll(id, agg);
-      if (uid) scheduleStrollDailyRebuild(uid, ws.startedAt);
+      const saved = strollSync.endStroll(id, agg);
+      if (uid) rebuildAfterStrollSave(uid, ws.startedAt, saved);
     } else if (strollRowPendingRef.current) {
       endedStrollRef.current = { startedAt: ws.startedAt, agg };
     }
@@ -1545,6 +1547,16 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           disconnectedAtRef.current = Date.now();
         }
 
+        if (!state.connected) {
+          // Save from the BLE callback immediately, even if React has not
+          // rendered the disconnected state or shown the reconnect prompt yet.
+          interruptSquat();
+          if (activeModeRef.current === "walk" && !strollDisconnectedRef.current) {
+            snapshotStroll();
+            strollDisconnectedRef.current = true;
+          }
+        }
+
         if (slot === "top") {
           setTopData((prev) => ({ ...prev, state }));
           if (!state.connected) {
@@ -1581,23 +1593,26 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       // running while this prompt is up, so "reconnect s'pot" resumes the
       // same session with no gap.
       (slot, device) => {
-        // s'troll: same prompt — save now, then reconnect or end the s'troll.
-        if (sessionStartTimeRef.current === null && activeModeRef.current === "walk") {
-          snapshotStroll();
-          disarmSessionWatchdog();
-          strollWatchdogArmAtRef.current = 0;
-          strollDisconnectedRef.current  = true;
+        if (sessionStartTimeRef.current === null
+          && (activeModeRef.current === "walk" || activeModeRef.current === "squat")) {
+          const isSquat = activeModeRef.current === "squat";
+          const modeName = isSquat ? "s'quat" : "s'troll";
+          if (isSquat) interruptSquat();
+          else {
+            if (!strollDisconnectedRef.current) snapshotStroll();
+            disarmSessionWatchdog();
+            strollWatchdogArmAtRef.current = 0;
+            strollDisconnectedRef.current = true;
+          }
           const label = slot === "top" ? "top" : "bottom";
           const title = `${label} s'pot disconnected`;
-          const message = "reconnect the s'pot to carry on, or end your s'troll now; it'll be saved either way.";
+          const message = `tracking is paused. reconnect the s'pot to carry on, or end your ${modeName}.`;
           sendBackgroundAlert(`${NOTIF_DISCONNECT}-${slot}`, title, message);
           setBrandAlert({
-            title,
-            message,
-            dismissable: false,
+            title, message, dismissable: false,
             buttons: [
               {
-                text: "end s'troll",
+                text: `end ${modeName}`,
                 style: "destructive",
                 onPress: () => { bleService.cancelReconnect(slot); applyMode(null); },
               },
@@ -1645,6 +1660,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   }, [
     endCurrentSession, resetPostureStability, snapshotCurrentSession, publishLiveMetrics,
     ensureSessionRow, persistActiveSession, closeOrphanedRecord,
+    interruptSquat, onSquatPacket, applyMode,
   ]);
 
   // ── 3-position calibration: sit tall, lean forward, lean right ───────────

@@ -155,13 +155,18 @@ export default function ExerciseLogScreen() {
           {visible.filter(workout => workout.performed_on === day).map(workout => {
             const strength = workout.exercises.some(exercise => exercise.category === 'strength');
             const other = workout.exercises.some(exercise => exercise.category === 'other');
+            const recorded = new Date(workout.created_at);
+            const recordedLabel = Number.isNaN(recorded.getTime()) ? null : `${recorded.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, ${recorded.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
             return <View key={workout.id} style={s.card}>
               <View style={s.between}><View style={[s.row, { flex: 1 }]}><View style={styles.workoutIcon}><Ionicons name={strength ? 'barbell' : 'fitness-outline'} size={21} color={purple} /></View>
                 <Text style={[s.label, { flexShrink: 1 }]}>{strength && other ? 'Mixed workout' : strength ? 'Strength' : workout.exercises.length === 1 ? workout.exercises[0].name : 'Activity'}</Text></View>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Options for ${workout.exercises.map(exercise => exercise.name).join(', ')} on ${dateLabel(day)}`} disabled={busy} onPress={() => setActions(actions?.id === workout.id ? null : workout)} style={styles.iconButton}><Ionicons name="ellipsis-horizontal" size={22} color={purple} /></Pressable>
+                <View style={[s.row, { flexShrink: 1, gap: 2 }]}>
+                  {recordedLabel && <Text style={styles.recordedTime}>{recordedLabel}</Text>}
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Options for ${workout.exercises.map(exercise => exercise.name).join(', ')} on ${dateLabel(day)}${recordedLabel ? `, logged ${recordedLabel}` : ''}`} disabled={busy} onPress={() => setActions(actions?.id === workout.id ? null : workout)} style={styles.iconButton}><Ionicons name="ellipsis-horizontal" size={22} color={purple} /></Pressable>
+                </View>
               </View>
               {workout.exercises.map((exercise, index) => <View key={index} style={[s.between, { alignItems: 'flex-start' }]}><Text style={[s.text, { flex: 1 }]}>{exercise.name}</Text><Text style={[s.label, { flex: 1, textAlign: 'right', lineHeight: 21 }]}>{formatAmount(exercise)}</Text></View>)}
-              <View style={styles.feeling}><Text style={s.muted}>Back felt</Text><Text style={[s.label, { color: purple }]}>{workout.back_feeling}/5 · {FEELINGS[workout.back_feeling - 1]}</Text></View>
+              <View style={styles.feeling}><Text style={s.muted}>{workout.source === 'squat' ? 'Estimated form score' : 'Back felt'}</Text><Text style={[s.label, { color: purple }]}>{workout.back_feeling}/5{workout.source === 'squat' ? '' : ` · ${FEELINGS[workout.back_feeling - 1]}`}</Text></View>
               {actions?.id === workout.id && <View style={[s.row, { flexWrap: 'wrap' }]}>
                 <Button label="Edit" secondary onPress={() => { setActions(null); setEditor({ id: workout.id, initial: workout }); }} />
                 <Button label="Log again" secondary onPress={() => { setActions(null); setEditor({ initial: repeatWorkout(workout) }); }} />
@@ -173,7 +178,7 @@ export default function ExerciseLogScreen() {
         </View>)}
       </View>
     </ScrollView>
-    {editor && userId && <WorkoutForm key={userId} initial={editor.initial} editing={!!editor.id} history={workouts} onClose={() => setEditor(null)} onSave={save} />}
+    {editor && userId && <WorkoutForm key={userId} initial={editor.initial} defaultDate={selectedDay ?? undefined} editing={!!editor.id} history={workouts} onClose={() => setEditor(null)} onSave={save} />}
     <BrandAlert visible={!!deleting} title="Delete this workout?" message="This removes all exercises and the back-feeling rating in this workout." onRequestClose={() => setDeleting(null)} buttons={[
       { text: 'Keep workout', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { if (deleting) void remove(deleting); } },
     ]} />
@@ -189,6 +194,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'rgba(211,193,231,0.64)' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  recordedTime: { fontFamily: 'Agrandir-Regular', fontSize: 11, color: '#81738F', textAlign: 'right', flexShrink: 1 },
   emptyIcon: { backgroundColor: soft, borderRadius: 24, padding: 18 },
   workoutIcon: { backgroundColor: soft, borderRadius: 12, padding: 9 },
   feeling: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', paddingTop: 14, borderTopWidth: 1, borderTopColor: '#F0EBF6' },

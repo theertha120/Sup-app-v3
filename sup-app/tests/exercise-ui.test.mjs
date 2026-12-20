@@ -59,6 +59,15 @@ test('manual flow selects an exercise, enters sets and rating, and saves the exa
   f.press('4, Good'); await f.press('Save workout');
   assert.deepEqual(f.saved, [input()]);
 });
+test('new workouts use the selected day and edits keep their existing date', async () => {
+  const f = form({ defaultDate: '2026-11-12' });
+  f.press('PlankSets × seconds  +'); f.enter('Plank seconds', '30'); f.press('4, Good');
+  await f.press('Save workout');
+  assert.equal(f.saved[0].performed_on, '2026-11-12');
+  const edit = form({ initial: input(), editing: true, defaultDate: '2026-11-12' });
+  await edit.press('Save changes');
+  assert.equal(edit.saved[0].performed_on, '2026-11-15');
+});
 test('search narrows the picker and a custom strength name stays editable when it matches a preset', () => {
   const f = form(); f.enter('Search exercises', 'plank');
   assert.ok(f.text().includes('Plank')); assert.ok(!f.text().includes('Deadlift'));
@@ -225,6 +234,34 @@ test('history shows every exercise type without category controls and day select
   f.nodes().find(node => node.type === 'WeekCalendar').props.onSelectDay('2026-11-14'); f.render();
   assert.ok(!f.text().includes('Plank')); assert.ok(f.text().includes('Yoga'));
   f.press('Show all dates'); assert.ok(f.text().includes('Plank'));
+});
+test('logging from a selected day passes that day to the form and saves it to that day', async () => {
+  const f = screen(); await flush(); f.render();
+  f.nodes().find(node => node.type === 'WeekCalendar').props.onSelectDay('2026-11-12'); f.render();
+  f.press('+ Log exercise');
+  const editor = f.nodes().find(node => node.type === 'WorkoutForm');
+  assert.equal(editor.props.defaultDate, '2026-11-12');
+  await editor.props.onSave({ ...input(), performed_on: editor.props.defaultDate }); f.render();
+  assert.ok(f.xpSyncs.some(([, day]) => day === '2026-11-12'));
+  assert.ok(f.nodes().find(node => node.type === 'WeekCalendar').props.marked.has('2026-11-12'));
+  assert.ok(f.text().includes(new Date(2026, 10, 12).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })));
+});
+test('workout cards show the local date and time logged, including for backdated workouts', async () => {
+  const f = screen();
+  f.history.push({ ...f.history[0], id: 'second', created_at: '2026-11-16T08:30:00Z' });
+  await flush(); f.render();
+  for (const row of f.history) {
+    const date = new Date(row.created_at);
+    const label = `${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+    assert.ok(f.text().includes(label));
+    assert.ok(f.nodes().some(node => node.props.accessibilityLabel?.includes(`logged ${label}`)));
+  }
+});
+test('automatic squat entries show an estimated form score instead of a self-reported feeling', async () => {
+  const f = screen(); f.history[0].source = 'squat';
+  await flush(); f.render();
+  assert.ok(f.text().includes('Estimated form score'));
+  assert.ok(!f.text().includes('Back felt'));
 });
 test('save and edit update history and clear the date filter', async () => {
   const f = screen(); await flush(); f.render(); f.press('+ Log exercise');
