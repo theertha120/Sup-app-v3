@@ -238,7 +238,7 @@ function buildPrompt(rows: PostureRow[], today: string, strollRows: StrollRow[] 
   ].join("\n");
 
   return `
-You are s'kipper, the friendly posture coach in the s'up posture tracking app. It is the morning of ${today}. You are writing the user's daily insight, shown on their home screen, based on their last 7 days of tracking in s'up's three modes: s'it (sitting at a desk), s'troll (walking) and s'quat (squats).
+You are s'kipper, the friendly posture coach in the s'up posture tracking app. It is the start of ${today}, just after midnight. You are writing the user's insight for today, shown on their home screen, based on their last 7 days of tracking (up to and including yesterday) in s'up's three modes: s'it (sitting at a desk), s'troll (walking) and s'quat (squats).
 
 How s'up reads posture (two s'pots: between the shoulder blades and on the lower back):
 - good alignment: spine neutral, the goal state.
@@ -380,8 +380,9 @@ async function processUser(
 
   if (existing) return "skipped";
 
+  // The 7 full days before `today`: the run is at midnight, so today has no data yet.
   const dates: string[] = [];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 1; i <= 7; i++) {
     const d = new Date(`${today}T00:00:00.000Z`);
     d.setUTCDate(d.getUTCDate() - i);
     dates.push(d.toISOString().slice(0, 10));
@@ -480,11 +481,12 @@ async function processBatch(
 // ─── Handler ──────────────────────────────────────────────────────────────────
 //
 // The active handler (Deno.serve further down) generates every user's summary
-// once a day at 8am Singapore time (DAILY_RUN_HOUR_SGT), dated by the SGT day.
+// once a day at midnight Singapore time (DAILY_RUN_HOUR_SGT), dated by the new
+// SGT day, so it changes over at the same time as the daily goals.
 // It is not per-user local time: timezone_offset_minutes is not used for this.
 
 // OLD: per-user scheduled run — matched the cron's SGT hour against each
-// user_profile.daily_run. Disabled: the summary now runs at 8am SGT for all users.
+// user_profile.daily_run. Disabled: the summary now runs at midnight SGT for all users.
 // Deno.serve(async (req) => {
 //   // Auth check
 //   const cronSecret = Deno.env.get("CRON_SECRET");
@@ -583,12 +585,15 @@ async function processBatch(
 //   );
 // });
 
-// ─── NEW: Handler — fixed 8am SGT run for all users ──────────────────────────
-// Cron may still fire hourly; every hour other than 8 is a no-op. All users are
+// ─── NEW: Handler — fixed midnight SGT run for all users ─────────────────────
+// Cron may still fire hourly; every hour other than midnight is a no-op. All users are
 // processed regardless of user_profile.daily_run. processUser() skips users who
 // already have today's row, so retries/manual re-runs are idempotent.
 
-const DAILY_RUN_HOUR_SGT = 8;
+const DAILY_RUN_HOUR_SGT = 0;
+// A cron that fires a little before the hour (e.g. 23:59:58) still counts as
+// the run hour, and is dated by the new day rather than the one ending.
+const EARLY_FIRE_TOLERANCE_MS = 10 * 60_000;
 
 // ~200 users per invocation; the remainder is handed to a continuation of this
 // function. Each invocation acks immediately and processes in the background
@@ -681,13 +686,16 @@ Deno.serve(async (req) => {
   // failed, so overflow invocations ignored their userIds).
   const body = await req.json().catch(() => ({}));
   // Fixed UTC+8 offset rather than toLocaleString(), which is only right when
-  // the runtime itself is on UTC.
+  // the runtime itself is on UTC. The hour comes from the clock, not the
+  // request body, so a cron job still sending the old { hour: 8 } can't block
+  // or misdate the run. A continuation keeps its parent's date.
   const now = new Date();
-  const sgtHour: number = body?.hour ?? localNow(now, DEFAULT_OFFSET_MINUTES).hour;
-  const today = todayInSGT(now);
+  const { hour: sgtHour, date: clockDate } = localNow(new Date(now.getTime() + EARLY_FIRE_TOLERANCE_MS), DEFAULT_OFFSET_MINUTES);
+  const continuationDate = Array.isArray(body?.userIds) && /^\d{4}-\d{2}-\d{2}$/.test(body?.date) ? body.date as string : null;
+  const today = continuationDate ?? clockDate;
   const targetDailyRun = `${String(DAILY_RUN_HOUR_SGT).padStart(2, "0")}:00`;
 
-  if (sgtHour !== DAILY_RUN_HOUR_SGT) {
+  if (sgtHour !== DAILY_RUN_HOUR_SGT && !continuationDate) {
     console.log(`[daily-summaries] hour=${sgtHour} is not ${targetDailyRun} SGT, skipping`);
     return new Response(
       JSON.stringify({ date: today, hour: targetDailyRun, ok: 0, skipped: 0, error: 0 }),

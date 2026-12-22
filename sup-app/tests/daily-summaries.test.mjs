@@ -8,11 +8,11 @@ import { eqs, fakeClock, fakeSupabase, flush, loadTs, opArg, quietConsole } from
 const ANTHROPIC = 'https://api.anthropic.com/v1/messages';
 const SELF = 'https://project.supabase.co/functions/v1/generate-daily-summaries';
 const MIN = 60_000;
-// 00:00 UTC on 13 Nov = 08:00 SGT on 13 Nov.
-const EIGHT_AM_SGT = Date.UTC(2026, 10, 13, 0, 0);
+// 16:00 UTC on 12 Nov = 00:00 SGT on 13 Nov.
+const MIDNIGHT_SGT = Date.UTC(2026, 10, 12, 16, 0);
 
 function cron({
-  at = EIGHT_AM_SGT, users = ['u1', 'u2'], existing = [], posture = {}, strolls = {}, squats = {}, failing = [], claude, secret = 'cron-secret', edgeRuntime = false, handoff,
+  at = MIDNIGHT_SGT, users = ['u1', 'u2'], existing = [], posture = {}, strolls = {}, squats = {}, failing = [], claude, secret = 'cron-secret', edgeRuntime = false, handoff,
 } = {}) {
   const clock = fakeClock(at);
   const upserts = [];
@@ -78,8 +78,24 @@ test('rejects calls without the cron secret', async () => {
   assert.equal(c.db.queries.length, 0);
 });
 
-test('any hour other than 8am Singapore time is a no-op', async () => {
-  const c = cron({ at: Date.UTC(2026, 10, 13, 1, 0) }); // 09:00 SGT
+test('any hour other than midnight Singapore time is a no-op, even if the cron still sends the old hour', async () => {
+  const c = cron({ at: Date.UTC(2026, 10, 13, 0, 0) }); // 08:00 SGT, the old run time
+  const r = await c.call({ hour: 0 });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.json.ok, r.json.skipped, r.json.error], [0, 0, 0]);
+  assert.equal(c.db.queries.length, 0);
+  assert.equal(c.claudeCalls(), 0);
+});
+
+test('a cron still sending { hour: 8 } runs at midnight anyway: the hour comes from the clock', async () => {
+  const c = cron({ users: ['u1'] });
+  const r = await c.call({ hour: 8 });
+  assert.equal(r.json.ok, 1);
+  assert.equal(c.upserts[0].date, '2026-11-13');
+});
+
+test('the hour after midnight is a no-op too', async () => {
+  const c = cron({ at: Date.UTC(2026, 10, 12, 17, 0) }); // 01:00 SGT
   const r = await c.call();
   assert.equal(r.status, 200);
   assert.deepEqual([r.json.ok, r.json.skipped, r.json.error], [0, 0, 0]);
@@ -87,7 +103,7 @@ test('any hour other than 8am Singapore time is a no-op', async () => {
   assert.equal(c.claudeCalls(), 0);
 });
 
-test('at 8am SGT every user gets a summary dated by the SGT day, parsed into insight + note', async () => {
+test('at midnight SGT every user gets a summary dated by the new SGT day, parsed into insight + note', async () => {
   const c = cron();
   const r = await c.call();
   assert.deepEqual([r.json.ok, r.json.skipped, r.json.error], [2, 0, 0]);
@@ -100,21 +116,29 @@ test('at 8am SGT every user gets a summary dated by the SGT day, parsed into ins
   assert.deepEqual(c.upserts.map((u) => u.user_id).sort(), ['u1', 'u2']);
 });
 
-test('the date is the Singapore day even when it is still the previous day in UTC', async () => {
-  // 23:30 UTC on the 12th = 07:30 SGT on the 13th (cron passes hour 8 explicitly).
-  const c = cron({ at: Date.UTC(2026, 10, 12, 23, 30), users: ['u1'] });
-  await c.call({ hour: 8 });
+test('a cron firing a few seconds before midnight runs, dated by the new day', async () => {
+  // 15:59:55 UTC on the 12th = 23:59:55 SGT on the 12th.
+  const c = cron({ at: Date.UTC(2026, 10, 12, 15, 59, 55), users: ['u1'] });
+  const r = await c.call();
+  assert.equal(r.json.ok, 1);
   assert.equal(c.upserts[0].date, '2026-11-13');
 });
 
-test('each summary reads the 7 days ending today and puts the real numbers in the prompt', async () => {
+test('half an hour before midnight is still a no-op', async () => {
+  const c = cron({ at: Date.UTC(2026, 10, 12, 15, 30) }); // 23:30 SGT
+  const r = await c.call();
+  assert.equal(r.json.ok, 0);
+  assert.equal(c.claudeCalls(), 0);
+});
+
+test('each summary reads the 7 days ending yesterday (today has no data yet) and puts the real numbers in the prompt', async () => {
   const c = cron({ users: ['u1'] });
   await c.call();
   const q = c.db.queries.find((x) => x.table === 'posture_daily');
   assert.deepEqual(q.ops.find(([m]) => m === 'in')[2],
-    ['2026-11-13', '2026-11-12', '2026-11-11', '2026-11-10', '2026-11-09', '2026-11-08', '2026-11-07']);
+    ['2026-11-12', '2026-11-11', '2026-11-10', '2026-11-09', '2026-11-08', '2026-11-07', '2026-11-06']);
   const prompt = c.prompts[0];
-  assert.match(prompt, /It is the morning of 2026-11-13/);
+  assert.match(prompt, /It is the start of 2026-11-13, just after midnight/);
   // XP replaced the s'up s'core in the prompt (docs/xp.md).
   assert.match(prompt, /Thursday 2026-11-12: 30 XP\. s'it: 40 min, good alignment 30 min \(75%\), slouched 10 min \(25%\)\./);
   assert.match(prompt, /habit costing the most \(sitting and walking time\): slouched, mostly in s'it/);
@@ -225,10 +249,17 @@ test('more than 1000 users are all fetched (paged), and over 200 are handed to a
 
 test('a continuation processes exactly the users it was handed, without re-reading the user list', async () => {
   const c = cron();
-  const r = await c.call({ hour: 8, userIds: ['x1', 'x2', 'x3'] });
+  const r = await c.call({ hour: 0, userIds: ['x1', 'x2', 'x3'] });
   assert.equal(r.json.ok, 3);
   assert.equal(c.db.queries.filter((q) => q.table === 'user_profile').length, 0);
   assert.deepEqual(c.upserts.map((u) => u.user_id).sort(), ['x1', 'x2', 'x3']);
+});
+
+test('a continuation keeps its parent\'s date even if it starts after the run hour', async () => {
+  const c = cron({ at: Date.UTC(2026, 10, 12, 17, 5) }); // 01:05 SGT
+  const r = await c.call({ date: '2026-11-13', userIds: ['x1'] });
+  assert.equal(r.json.ok, 1);
+  assert.equal(c.upserts[0].date, '2026-11-13');
 });
 
 test('a refused hand-off is retried', async () => {
