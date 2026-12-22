@@ -17,6 +17,7 @@ export interface Workout extends WorkoutInput {
   id: string;
   user_id: string;
   created_at: string;
+  source: 'manual' | 'squat';
 }
 export const EXERCISES: Omit<ExerciseEntry, 'values'>[] = [
   { name: 'Plank', category: 'strength', unit: 'seconds' },

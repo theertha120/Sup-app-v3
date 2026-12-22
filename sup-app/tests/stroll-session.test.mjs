@@ -119,8 +119,10 @@ test('walking is counted and saved every 20s, then ended and the day rebuilt', a
 
   s.clock.advance(5 * SEC);
   await flush();
-  assert.deepEqual(s.calls.strollRebuild, [['user-1', '2026-11-13']]);
-  assert.deepEqual(s.calls.xp, [['user-1', '2026-11-13']], 'that day’s XP synced after the rebuild');
+  assert.ok(s.calls.strollRebuild.length >= 2, 'snapshot and final save both rebuild the day');
+  assert.ok(s.calls.strollRebuild.every(([uid,day])=>uid==='user-1' && day==='2026-11-13'));
+  assert.ok(s.calls.xp.length >= 2, 'XP synced after each rebuild');
+  assert.ok(s.calls.xp.every(([uid,day])=>uid==='user-1' && day==='2026-11-13'));
 });
 
 test('backgrounding (e.g. screen off) saves the s\'troll but does not end it', async () => {
@@ -262,4 +264,16 @@ test('switching from s’troll to s’it also hands the s’troll over for its s
   await flush();
   assert.equal(ended.length, 1);
   s.ctx().registerStrollEnded(null);
+});
+
+test('BLE disconnect status snapshots stroll before render and refreshes daily totals without ending',async()=>{
+ const s=await strolling();walk(s,5*SEC);await flush();
+ const before=s.calls.strollSnapshot.length;
+ s.dropped('top');await flush();
+ assert.equal(s.calls.strollSnapshot.length,before+1);
+ assert.equal(s.calls.strollRebuild.at(-1)[0],'user-1');
+ assert.equal(s.ctx().activeMode,'walk');
+ s.onUnexpected('top',{id:'top-id'});s.rerender();
+ assert.equal(s.calls.strollSnapshot.length,before+1,'the prompt does not duplicate the disconnect snapshot');
+ assert.deepEqual(s.alert().buttons.map(b=>b.text),["end s'troll","reconnect s'pot"]);
 });

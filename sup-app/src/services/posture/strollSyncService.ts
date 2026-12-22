@@ -4,8 +4,8 @@
  * stroll_daily (supabase/migrations/202612120001_stroll_sessions.sql).
  *
  * Same lifecycle as s'it: startStroll inserts the row, snapshotStroll updates
- * it every 20s while running (is_completed_session = false), endStroll writes
- * the final totals, then rebuildStrollDaily recomputes that day's row from all
+ * it every 20s and on interruptions (is_completed_session = false), endStroll
+ * writes final totals. Each successful save rebuilds that day's row from all
  * its sessions — including ones never completed (app killed), which still hold
  * real time up to their last snapshot.
  */
@@ -98,31 +98,46 @@ export async function startStroll(userId: string | null, startedAtMs: number = D
   }
 }
 
-export async function snapshotStroll(strollId: string | null, agg: StrollAggregates): Promise<void> {
-  if (!strollId) return;
-  try {
-    const { error } = await supabase
-      .from("stroll_sessions")
-      .update({ ...sessionColumns(agg), ended_at: new Date().toISOString(), is_completed_session: false })
-      .eq("id", strollId);
-    if (error) reportSnapshotError(error, "stroll-session-snapshot", { strollId });
-  } catch (e) {
-    reportSnapshotError(e, "stroll-session-snapshot", { strollId });
-  }
+// Keep saves for one session in order so a late snapshot cannot replace End.
+const strollWrites = new Map<string, Promise<boolean>>();
+function enqueueStrollWrite(id: string, write: () => Promise<boolean>): Promise<boolean> {
+  const previous = strollWrites.get(id) ?? Promise.resolve(true);
+  const next = previous.catch(() => false).then(write);
+  strollWrites.set(id, next);
+  void next.finally(() => { if (strollWrites.get(id) === next) strollWrites.delete(id); }).catch(() => {});
+  return next;
 }
 
-/** `endedAtMs`: when tracking actually stopped — the last save, for a s'troll closed after the app was killed. */
-export async function endStroll(strollId: string | null, agg: StrollAggregates, endedAtMs: number = Date.now()): Promise<void> {
-  if (!strollId) return;
-  try {
-    const { error } = await supabase
-      .from("stroll_sessions")
-      .update({ ...sessionColumns(agg), ended_at: new Date(endedAtMs).toISOString(), is_completed_session: true })
-      .eq("id", strollId);
-    if (error) captureError(error, "stroll-session-end", { strollId });
-  } catch (e) {
-    captureError(e, "stroll-session-end", { strollId });
-  }
+export async function snapshotStroll(strollId: string | null, agg: StrollAggregates): Promise<boolean> {
+  if (!strollId) return false;
+  const payload = { ...sessionColumns(agg), ended_at: new Date().toISOString(), is_completed_session: false };
+  return enqueueStrollWrite(strollId, async () => {
+    try {
+      const { error } = await supabase.from("stroll_sessions").update(payload)
+        .eq("id", strollId).eq("is_completed_session", false);
+      if (error) reportSnapshotError(error, "stroll-session-snapshot", { strollId });
+      return !error;
+    } catch (e) {
+      reportSnapshotError(e, "stroll-session-snapshot", { strollId });
+      return false;
+    }
+  });
+}
+
+/** Ends at the last tracked save when recovering an interrupted session. */
+export async function endStroll(strollId: string | null, agg: StrollAggregates, endedAtMs: number = Date.now()): Promise<boolean> {
+  if (!strollId) return false;
+  const payload = { ...sessionColumns(agg), ended_at: new Date(endedAtMs).toISOString(), is_completed_session: true };
+  return enqueueStrollWrite(strollId, async () => {
+    try {
+      const { error } = await supabase.from("stroll_sessions").update(payload).eq("id", strollId);
+      if (error) captureError(error, "stroll-session-end", { strollId });
+      return !error;
+    } catch (e) {
+      captureError(e, "stroll-session-end", { strollId });
+      return false;
+    }
+  });
 }
 
 export interface PreviousStrollSnapshot {

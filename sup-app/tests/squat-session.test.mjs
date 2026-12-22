@@ -207,3 +207,26 @@ test('guest sessions stay local and do not enter the cloud outbox',async()=>{
  s.ctx().startMode('squat');s.rerender();s.stream(22000);s.ctx().endMode();s.rerender();await flush();
  assert.equal(s.calls.squatSave.length,0);assert.ok(![...s.storage.store.keys()].some(key=>key.startsWith('sup_squat_outbox')));
 });
+test('BLE disconnect saves squat immediately and offers reconnect or end with completed counts intact',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();await flush();
+ const id=s.calls.squatSave.at(-1).id;
+ s.stream(1000);s.dropped('top');await flush();
+ assert.equal(s.calls.squatSave.at(-1).id,id);
+ assert.equal(s.calls.squatSave.at(-1).squatCount,1);
+ s.onUnexpected('top',{id:'top-id'});s.rerender();
+ assert.deepEqual(s.alert().buttons.map(b=>b.text),["end s'quat","reconnect s'pot"]);
+ s.alert().buttons[0].onPress();s.rerender();await flush();
+ assert.equal(s.ctx().activeMode,null);
+ assert.equal(s.calls.squatSave.at(-1).completed,true);
+ assert.equal(s.calls.squatSave.at(-1).squatCount,1);
+ assert.equal(s.ctx().squat.reading.cycles.length,1);
+});
+test('squat reconnect choice keeps the same session and excludes the disconnected gap',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();await flush();
+ const id=s.calls.squatSave.at(-1).id;
+ s.dropped('bottom');s.onUnexpected('bottom',{id:'bottom-id'});s.rerender();
+ s.alert().buttons[1].onPress();assert.equal(s.ctx().activeMode,'squat');
+ s.clock.advance(30000);s.connected('bottom');s.rerender();s.cycle();await flush();
+ assert.equal(s.calls.squatSave.at(-1).id,id);assert.equal(s.calls.squatSave.at(-1).squatCount,2);
+ assert.ok(s.calls.squatSave.at(-1).totalDurationMs<15000);
+});
