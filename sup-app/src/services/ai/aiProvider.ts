@@ -31,9 +31,38 @@ export interface SessionSummaryResult {
   color: InsightColor;
 }
 
+/** s'troll mid-walk s'update. No s'train (it isn't tracked while walking). */
+export interface StrollInsightData {
+  /** Tracked time so far (walking + standing still). */
+  sessionDurationMs: number;
+  walkingMs: number;
+  standingMs: number;
+  /** null until the first read of their movement. */
+  currentActivity: "walking" | "standing_still" | null;
+  /** Walking form right now; null while standing still. */
+  currentState: string | null;
+  timeInCurrentStateMs: number;
+  /** Walking time per form state (ms). */
+  stateTotals: Partial<Record<string, number>>;
+  previousUpdates: string[];       // s'updates given during this s'troll
+  dailySummary: string | null;
+}
+
+export interface StrollSummaryData {
+  sessionDurationMs: number;
+  walkingMs: number;
+  standingMs: number;
+  stateTotals: Partial<Record<string, number>>;
+  previousUpdates: string[];
+  comparison: SessionComparisonMetric[] | null; // vs the previous s'troll; null when there isn't one
+  highlights: SessionHighlight[];
+}
+
 export interface AIProvider {
   getSessionInsight(data: SessionInsightData): Promise<SessionInsightResult>;
   getSessionSummary(data: SessionSummaryData): Promise<SessionSummaryResult>;
+  getStrollInsight(data: StrollInsightData): Promise<SessionInsightResult>;
+  getStrollSummary(data: StrollSummaryData): Promise<SessionSummaryResult>;
 }
 
 /**

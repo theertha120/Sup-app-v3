@@ -3,7 +3,8 @@
 // s'it-only total_desk_ms.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractDeclarations, fakeSupabase, eqs, loadTs } from './helpers/harness.mjs';
+import { extractDeclarations, fakeClock, fakeSupabase, eqs, loadTs } from './helpers/harness.mjs';
+import { toLocalDateKey } from '../src/lib/dateKey.ts';
 
 const MIN = 60_000;
 
@@ -21,15 +22,15 @@ const posture = (date, patch = {}) => ({
 test('reads s’troll total_ms and s’quat total_duration_ms per day, within the range asked for', async () => {
   const s = service((q) => ({
     data: q.table === 'stroll_daily'
-      ? [{ date: '2026-12-18', total_ms: 12 * MIN }, { date: '2026-12-19', total_ms: 0 }]
-      : [{ date: '2026-12-19', total_duration_ms: 4 * MIN }, { date: '2026-12-18', total_duration_ms: 'bad' }],
+      ? [{ date: '2026-12-18', total_ms: 12 * MIN, state_totals: { upright: 9 * MIN, slouched: 3 * MIN, severe: 0 } }, { date: '2026-12-19', total_ms: 0 }]
+      : [{ date: '2026-12-19', total_duration_ms: 4 * MIN, form_counts: { upright: 12, forward_lean: 'x' } }, { date: '2026-12-18', total_duration_ms: 'bad' }],
     error: null,
   }));
   const byDate = await s.fetchModeTimeByDate('user-1', { from: '2026-12-18', to: '2026-12-19' });
   assert.deepEqual([...byDate.entries()].sort(), [
-    ['2026-12-18', { strollMs: 12 * MIN, squatMs: 0 }],
-    ['2026-12-19', { strollMs: 0, squatMs: 4 * MIN }],
-  ]);
+    ['2026-12-18', { strollMs: 12 * MIN, squatMs: 0, strollStates: { upright: 9 * MIN, slouched: 3 * MIN }, squatForms: {} }],
+    ['2026-12-19', { strollMs: 0, squatMs: 4 * MIN, strollStates: {}, squatForms: { upright: 12 } }],
+  ], 'form totals keep only real, positive numbers');
   const [stroll, squat] = s.queries;
   assert.equal(stroll.table, 'stroll_daily');
   assert.equal(squat.table, 'squat_daily');
@@ -43,7 +44,7 @@ test('a failed table is skipped, not thrown, so screens still show s’it time',
     ? { data: null, error: new Error('offline') }
     : { data: [{ date: '2026-12-19', total_duration_ms: 2 * MIN }], error: null });
   const byDate = await s.fetchModeTimeByDate('user-1');
-  assert.deepEqual(byDate.get('2026-12-19'), { strollMs: 0, squatMs: 2 * MIN });
+  assert.deepEqual(byDate.get('2026-12-19'), { strollMs: 0, squatMs: 2 * MIN, strollStates: {}, squatForms: {} });
   assert.equal((await s.fetchModeTimeByDate(null)).size, 0);
 });
 
@@ -121,4 +122,41 @@ test('the profile popup adds mode time from stroll_daily / squat_daily, includin
   assert.equal(s.overview.sessionDaysThisMonth, 2);
   const stroll = fake.queries.find((q) => q.table === 'stroll_daily');
   assert.deepEqual(stroll.ops.find(([m]) => m === 'gte'), ['gte', 'date', '2026-12-01']);
+});
+
+// ─── Posture breakdown tabs (s'it / s'troll / s'quat) ────────────────────────
+
+test('each day carries its walking form and s’quat form for the breakdown tabs', () => {
+  const s = service();
+  const rows = s.historyWithModeTime(
+    [posture('2026-12-19', { totalDeskMs: 10 * MIN, stateTotals: { upright: 10 * MIN } })],
+    new Map([
+      ['2026-12-18', { strollMs: 8 * MIN, squatMs: 0, strollStates: { upright: 6 * MIN, slouched: 2 * MIN }, squatForms: {} }],
+      ['2026-12-19', { strollMs: 0, squatMs: 2 * MIN, strollStates: {}, squatForms: { upright: 10, forward_lean: 5 } }],
+    ]),
+  );
+  assert.deepEqual(rows[0].strollStateTotals, { upright: 6 * MIN, slouched: 2 * MIN });
+  assert.deepEqual(rows[1].squatFormCounts, { upright: 10, forward_lean: 5 });
+  assert.deepEqual(rows[1].stateTotals, { upright: 10 * MIN }, 's’it’s own breakdown is untouched');
+});
+
+test('Stats pages add up s’it, walking-form and s’quat-form totals separately', () => {
+  const { buildPages } = extractDeclarations('app/(tabs)/stats.tsx', [
+    'fmt', 'fmtFull', 'getPageCountFromRows', 'toDateKey', 'DAY_LABELS', 'emptyStateTotals',
+    'accumulateStateTotals', 'accumulateModeTotals', 'periodScoreOf', 'modeMinsOf', 'sumModeMins', 'sessionMinsOf', 'buildPages',
+  ], { Date: fakeClock(new Date(2026, 11, 19, 12).getTime()).Date, toLocalDateKey });
+  const history = [
+    { ...posture('2026-12-18', { totalDeskMs: 10 * MIN, stateTotals: { upright: 10 * MIN } }), strollStateTotals: { upright: 6 * MIN, slouched: 2 * MIN } },
+    { ...posture('2026-12-19'), squatFormCounts: { upright: 10, forward_lean: 5 }, strollStateTotals: { upright: MIN } },
+  ];
+  const [week] = buildPages(history, 'week');
+  assert.equal(week.stateTotals.upright, 10 * MIN);
+  assert.equal(week.stateTotals.slouched, 0);
+  assert.equal(week.strollStateTotals.upright, 7 * MIN);
+  assert.equal(week.strollStateTotals.slouched, 2 * MIN);
+  assert.equal(week.squatFormCounts.upright, 10);
+  assert.equal(week.squatFormCounts.forward_lean, 5);
+  const [year] = buildPages(history, 'year');
+  assert.equal(year.squatFormCounts.upright, 10);
+  assert.equal(year.strollStateTotals.upright, 7 * MIN);
 });
