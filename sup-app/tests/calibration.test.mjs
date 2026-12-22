@@ -1,4 +1,4 @@
-// 3-step calibration in IMUContext (sit tall, lean forward, lean right): neutral capture, orientation detection
+// s'it 4-step calibration (sit tall, lean forward, lean right, lean left) in IMUContext: neutral capture, orientation detection
 // (kit worn either way round), low-confidence leans, persistence, reset, and
 // that classification afterwards uses the captured zero point and signs.
 import assert from 'node:assert/strict';
@@ -35,7 +35,7 @@ function step(s, n, p) {
   s.rerender();
 }
 
-async function calibrated({ forward = -20, right = 12 } = {}) {
+async function calibrated({ forward = -20, right = 12, left = -9 } = {}) {
   const s = setupImu();
   s.connected('top'); s.connected('bottom');
   await flush();
@@ -43,22 +43,22 @@ async function calibrated({ forward = -20, right = 12 } = {}) {
   // Default mounting: leaning forward makes (top − bottom) roll negative.
   step(s, 2, pose({ topRoll: forward }));
   step(s, 3, pose({ topPitch: right }));
+  step(s, 4, pose({ topPitch: left }));
   await flush();
   return s;
 }
 
-test('three steps produce a saved baseline with neutral offsets, lean sizes and default orientation', async () => {
+test('four steps produce a saved baseline with neutral offsets, ranges and default orientation', async () => {
   const s = await calibrated();
   const cal = s.ctx().calibration;
-  assert.deepEqual(cal.stepComplete, [true, true, true]);
+  assert.deepEqual(cal.stepComplete, [true, true, true, true]);
   assert.equal(cal.isComplete, true);
   assert.equal(cal.lowConfidenceStep, null);
   const b = s.ctx().clinicalBaseline;
   const near = (a, e) => assert.ok(Math.abs(a - e) < 0.05, `${a} ≉ ${e}`);
   near(b.neutral.topRoll, 5); near(b.neutral.topPitch, 2); near(b.neutral.bottomRoll, -3); near(b.neutral.bottomPitch, 1);
-  near(b.maxForwardDeg, 20); near(b.maxRightDeg, 12);
-  assert.equal('maxBackwardDeg' in b, false, 'back / left leans are no longer captured');
-  assert.equal('maxLeftDeg' in b, false);
+  near(b.maxForwardDeg, 20); near(b.maxRightDeg, 12); near(b.maxLeftDeg, 9);
+  assert.equal('maxBackwardDeg' in b, false, 'the backward lean is no longer captured');
   assert.equal(b.sagittalSign, -1);
   assert.equal(b.lateralSign, 1);
   assert.deepEqual(JSON.parse(s.storage.store.get(BASELINE_KEY)).sagittalSign, -1);
@@ -77,7 +77,7 @@ test('after calibrating, the user\'s own upright reads as upright and a 35° lea
 });
 
 test('a kit worn the other way round is detected and classified correctly', async () => {
-  const s = await calibrated({ forward: 20, right: -12 });
+  const s = await calibrated({ forward: 20, right: -12, left: 9 });
   const b = s.ctx().clinicalBaseline;
   assert.equal(b.sagittalSign, 1);
   assert.equal(b.lateralSign, -1);
@@ -104,6 +104,7 @@ test('a lean under 5° is flagged low-confidence and keeps the default orientati
   hold(s, pose({ topRoll: 2 }), 3200);
   s.clock.advance(1600);
   step(s, 3, pose({ topPitch: 12 }));
+  step(s, 4, pose({ topPitch: -9 }));
   const b = s.ctx().clinicalBaseline;
   assert.equal(b.sagittalSign, -1, 'an unclear lean never flips the orientation');
   assert.equal(b.maxForwardDeg, 10, 'forward range has a 10° floor');
@@ -112,13 +113,13 @@ test('a lean under 5° is flagged low-confidence and keeps the default orientati
 test('a step with no s\'pot data is abandoned, not marked complete', async () => {
   const s = setupImu();
   step(s, 1, null);
-  assert.deepEqual(s.ctx().calibration.stepComplete, [false, false, false]);
+  assert.deepEqual(s.ctx().calibration.stepComplete, [false, false, false, false]);
   assert.equal(s.ctx().calibration.currentStep, null);
   assert.equal(s.ctx().isNeutralCalibrated, false);
   assert.equal(s.storage.store.has(NEUTRAL_KEY), false);
 });
 
-test('a saved calibration (including an old 5-step one) is loaded on startup and used straight away', async () => {
+test('a saved calibration is loaded on startup and used straight away', async () => {
   const baseline = {
     neutral: { topRoll: 5, topPitch: 2, bottomRoll: -3, bottomPitch: 1 },
     maxForwardDeg: 20, maxBackwardDeg: 10, maxRightDeg: 12, maxLeftDeg: 9, capturedAt: '2026-11-01T00:00:00Z',
@@ -141,7 +142,7 @@ test('resetting calibration clears it from state and storage', async () => {
   s.rerender();
   assert.equal(s.ctx().clinicalBaseline, null);
   assert.equal(s.ctx().isNeutralCalibrated, false);
-  assert.deepEqual(s.ctx().calibration.stepComplete, [false, false, false]);
+  assert.deepEqual(s.ctx().calibration.stepComplete, [false, false, false, false]);
   assert.equal(s.storage.store.has(BASELINE_KEY), false);
   assert.equal(s.storage.store.has(NEUTRAL_KEY), false);
 });
