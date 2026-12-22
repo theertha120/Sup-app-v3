@@ -10,10 +10,10 @@ import TutorialActions from "@/src/components/onboarding/TutorialActions";
  * NOT on the bottom tab bar.
  *
  * Updates in this version:
- *   1. s'it calibration is 3 steps (neutral, forward, right); s'troll 4; s'quat 5.
- *      Backward / left leans were dropped — they only gave a displayed range.
- *   2. ClinicalBaseline summary shows the forward and right leans.
- *   3. startCalibrationStep is typed as DeskCalibrationStep (1|2|3).
+ *   1. s'it calibration is 4 steps (neutral, forward, right, left); s'troll 5; s'quat 4.
+ *      The backward lean was dropped from all three, and s'quat has no side leans.
+ *   2. ClinicalBaseline summary shows the forward, right and left leans.
+ *   3. startCalibrationStep is typed as DeskCalibrationStep (1|2|3|4).
  *   4. All existing identity management, picker filter, and forget logic preserved.
  */
 
@@ -782,14 +782,14 @@ export default function SensorSetupScreen() {
           {calibMode === "squat" ? <SquatCalibration /> : calibMode === "walk" ? (
             <>
               <Text style={styles.cardDesc}>
-                4-step calibration: how you stand and lean, plus how you walk, so s'up can tell
+                5-step calibration: how you stand and lean, plus how you walk, so s'up can tell
                 when you're standing still or walking and check your form while you walk.
               </Text>
               <View style={styles.calibrateContent}>
                 <IdealWalkDiagram size={110} />
                 <View style={styles.calibrateRight}>
                   <View style={styles.checklistSmall}>
-                    {["stand tall and still", "lean forward", "lean right", "walk naturally"].map((t, i) => (
+                    {["stand tall and still", "max forward lean", "max right lean", "max left lean", "walk naturally"].map((t, i) => (
                       <View key={t} style={styles.checkRowSmall}>
                         <Ionicons
                           name={walkCalibration.stepComplete[i] ? "checkmark-circle" : "ellipse-outline"}
@@ -829,7 +829,7 @@ export default function SensorSetupScreen() {
             </>
           ) : (<>
           <Text style={styles.cardDesc}>
-            3-step calibration: your upright zero, then a forward and a right lean so s'up
+            4-step calibration: your upright zero, then forward, right and left leans so s'up
             knows which way your s'pots are facing.
           </Text>
 
@@ -837,7 +837,7 @@ export default function SensorSetupScreen() {
             <IdealPostureDiagram size={110} />
             <View style={styles.calibrateRight}>
               <View style={styles.checklistSmall}>
-                {["upright neutral","lean forward","lean right"].map((t, i) => (
+                {["upright neutral","max forward lean","max right lean","max left lean"].map((t, i) => (
                   <View key={t} style={styles.checkRowSmall}>
                     <Ionicons
                       name={calibration.stepComplete[i] ? "checkmark-circle" : "ellipse-outline"}
@@ -887,7 +887,8 @@ export default function SensorSetupScreen() {
             <View style={styles.romSummary}>
               {[
                 { label: "forward",  value: clinicalBaseline.maxForwardDeg.toFixed(1)  },
-                { label: "right",    value: clinicalBaseline.maxRightDeg.toFixed(1)    },
+                { label: "right",    value: clinicalBaseline.maxRightDeg?.toFixed(1) ?? "–" },
+                { label: "left",     value: clinicalBaseline.maxLeftDeg?.toFixed(1) ?? "–" },
               ].map((row) => (
                 <View key={row.label} style={styles.romRow}>
                   <Text style={styles.romLabel}>{row.label}</Text>

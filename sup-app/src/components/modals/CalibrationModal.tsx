@@ -2,14 +2,15 @@ import PressFeedback from "@/src/components/ui/PressFeedback";
 /**
  * CalibrationModal.tsx
  *
- * 3-position s'pot calibration flow.
+ * 4-position s'pot calibration flow.
  *
  * Step 1 — neutral upright (zero reference)
  * Step 2 — forward lean (tells which way the s'pots face front-to-back)
  * Step 3 — right lean (tells which way the s'pots face side-to-side)
+ * Step 4 — left lean (left range — often different from the right)
  *
- * Backward / left leans were dropped: they only produced a displayed range
- * that posture tracking never used.
+ * The backward lean was dropped: it only produced a displayed range that
+ * posture tracking never used.
  *
  * Key behaviours:
  *   - stepsCaptured is local state so buttons stay visible after IMUContext
@@ -27,7 +28,7 @@ import { useIMUContext, type DeskCalibrationStep } from "../../contexts/IMUConte
 import { colours } from "../../../theme/colours";
 import CalibrationFigure from "./CalibrationFigure";
 import {
-  UPRIGHT, FORWARD_LEAN, TILTED_RIGHT, Joints,
+  UPRIGHT, FORWARD_LEAN, TILTED_RIGHT, TILTED_LEFT, Joints,
 } from "../desk/DeskPostureFigure";
 
 // ── Step config ───────────────────────────────────────────────────────────────
@@ -44,7 +45,7 @@ interface StepConfig {
 const STEPS: StepConfig[] = [
   {
     step:        1,
-    title:       "step 1 of 3 — sit upright",
+    title:       "step 1 of 4 — sit upright",
     instruction: "sit in your ideal upright posture and hold still.",
     subtext:     "this sets your personal zero — all scores are measured from this position.",
     liveAngle:   null,
@@ -52,7 +53,7 @@ const STEPS: StepConfig[] = [
   },
   {
     step:        2,
-    title:       "step 2 of 3 — lean forward",
+    title:       "step 2 of 4 — lean forward",
     instruction: "slowly hunch forward the way you would when you're slouching over your desk. go as far as you'd consider bad posture, then hold there.",
     subtext:     "whatever you'd call hunching forward is what we capture here. don't push into discomfort.",
     liveAngle:   "pitchDiff",
@@ -60,21 +61,30 @@ const STEPS: StepConfig[] = [
   },
   {
     step:        3,
-    title:       "step 3 of 3 — lean right",
+    title:       "step 3 of 4 — lean right",
     instruction: "lean your upper body to the right until your weight shifts heavily onto your right sit bone. hold there.",
-    subtext:     "this tells us which way your s'pots face side to side. keep your pelvis level on the seat.",
+    subtext:     "we capture your right lateral range. keep your pelvis level on the seat.",
     liveAngle:   "rollDiff",
     liveLabel:   "right lean",
   },
+  {
+    step:        4,
+    title:       "step 4 of 4 — lean left",
+    instruction: "lean your upper body to the left until your weight shifts heavily onto your left sit bone. hold there.",
+    subtext:     "your left and right ranges are often different — we measure both separately.",
+    liveAngle:   "rollDiff",
+    liveLabel:   "left lean",
+  },
 ];
 
-const STEP_NUMBERS: DeskCalibrationStep[] = [1, 2, 3];
+const STEP_NUMBERS: DeskCalibrationStep[] = [1, 2, 3, 4];
 const LAST_STEP = STEP_NUMBERS.length as DeskCalibrationStep;
 
 const STEP_COLORS: Record<number, string> = {
   1: colours.primary,
   2: "#BA7517",
   3: "#993C56",
+  4: "#1D7A6E",
 };
 
 // ── Posture diagrams ──────────────────────────────────────────────────────────
@@ -87,6 +97,7 @@ const CALIBRATION_TARGETS: Joints[] = [
   UPRIGHT,
   FORWARD_LEAN,
   TILTED_RIGHT,
+  TILTED_LEFT,
 ];
 
 // ── Live angle readout ────────────────────────────────────────────────────────
@@ -290,10 +301,11 @@ export default function CalibrationModal({ visible, onClose }: Props) {
                 <Text style={s.allDoneTitle}>calibration complete</Text>
                 {clinicalBaseline && (
                   <View style={s.summaryCard}>
-                    <Text style={s.summaryTitle}>your calibration</Text>
+                    <Text style={s.summaryTitle}>your personal ranges</Text>
                     {[
                       { label: "forward range",  value: clinicalBaseline.maxForwardDeg.toFixed(1)  },
-                      { label: "right range",    value: clinicalBaseline.maxRightDeg.toFixed(1)    },
+                      { label: "right range",    value: clinicalBaseline.maxRightDeg?.toFixed(1) ?? "–" },
+                      { label: "left range",     value: clinicalBaseline.maxLeftDeg?.toFixed(1) ?? "–" },
                       { label: "calibrated",     value: new Date(clinicalBaseline.capturedAt).toLocaleDateString() },
                     ].map((row) => (
                       <View key={row.label} style={s.summaryRow}>

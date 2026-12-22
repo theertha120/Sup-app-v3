@@ -89,8 +89,8 @@ export interface NeutralOffset {
 /**
  * Walk-mode calibration baseline (6 steps).
  *
- *   1 stand tall & still · 2 lean forward · 3 lean backward ·
- *   4 lean right · 5 lean left · 6 walk naturally
+ *   1 stand tall & still · 2 lean forward · 3 lean right ·
+ *   4 lean left · 5 walk naturally
  *
  * Activity states: standing_still / walking — told apart by how much the
  * bottom s'pot moves (see walkMotionThreshold). Form states while walking are
@@ -103,17 +103,19 @@ export interface NeutralOffset {
 export interface WalkBaseline {
   /** Step 1 — angles standing tall and still. */
   standingNeutral: NeutralOffset;
-  /** Step 4 — angles averaged while walking naturally with good posture. */
+  /** Step 5 — angles averaged while walking naturally with good posture. */
   walkingNeutral:  NeutralOffset;
-  /** Steps 2–3 — standing lean sizes (deg), same meaning as ClinicalBaseline's. */
+  /** Steps 2–4 — standing lean ranges (deg), same meaning as ClinicalBaseline's. */
   maxForwardDeg:   number;
   maxRightDeg:     number;
+  /** Missing from baselines saved by the older 4-step flow (no left lean). */
+  maxLeftDeg?:     number;
   /** Mounting orientation detected from steps 2 / 3 (see ClinicalBaseline). */
   sagittalSign:    1 | -1;
   lateralSign:     1 | -1;
   /** Std dev of bottom s'pot |accel| (g) while standing still (step 1). */
   stillMotionG:    number;
-  /** Std dev of bottom s'pot |accel| (g) while walking (step 4). */
+  /** Std dev of bottom s'pot |accel| (g) while walking (step 5). */
   walkingMotionG:  number;
   capturedAt:      string;
 }
@@ -131,6 +133,7 @@ export function walkClassifierBaseline(b: WalkBaseline): ClinicalBaseline {
     neutral:        b.walkingNeutral,
     maxForwardDeg:  b.maxForwardDeg,
     maxRightDeg:    b.maxRightDeg,
+    maxLeftDeg:     b.maxLeftDeg,
     capturedAt:     b.capturedAt,
     sagittalSign:   b.sagittalSign,
     lateralSign:    b.lateralSign,
@@ -151,16 +154,19 @@ export function accelMagnitude(imu: ParsedIMU): number {
 }
 
 /**
- * Full calibration baseline: neutral (step 1) plus the forward (step 2) and
- * right (step 3) leans, whose sign gives the mounting orientation. The lean
- * sizes are only shown to the user. (Backward / left leans used to be
- * captured too; they gave a displayed range only, so they were dropped.
- * Baselines saved before that still load: the extra fields are ignored.)
+ * Calibration baseline: neutral (step 1) plus the forward (step 2), right
+ * (step 3) and left (step 4) leans. The forward and right leans' signs give
+ * the mounting orientation; the lean sizes are only shown to the user.
+ * (The backward lean used to be captured too; it only gave a displayed range,
+ * so it was dropped. Baselines saved before that still load: the extra field
+ * is ignored.) s'quat only captures the forward lean, so the side ranges are
+ * optional, and older s'it baselines may lack the left one.
  */
 export interface ClinicalBaseline {
   neutral:        NeutralOffset;
   maxForwardDeg:  number;
-  maxRightDeg:    number;
+  maxRightDeg?:   number;
+  maxLeftDeg?:    number;
   capturedAt:     string;
   /**
    * Auto-detected sensor mounting orientation, sagittal (forward/back) axis.
@@ -196,9 +202,9 @@ export const DEFAULT_LATERAL_SIGN:  1 | -1 =  1;
 // how many degrees count as "slouched." A brief experiment scaling these
 // bands to each user's own calibrated comfortable range (ClinicalBaseline.
 // maxForwardDeg etc.) made classification too sensitive in practice, so that
-// was reverted — maxForwardDeg/maxRightDeg are still captured at calibration
-// and shown in the "your personal ranges" summary, they just aren't fed into
-// these thresholds.
+// was reverted — maxForwardDeg/maxRightDeg/maxLeftDeg are still captured at
+// calibration and shown in the "your personal ranges" summary, they just
+// aren't fed into these thresholds.
 //
 // Sagittal classification uses SIGNED pitchDiff:
 //   pitchDiff > 0 = forward flexion (the clinically significant direction)
@@ -301,7 +307,7 @@ function computeInstantScore(state: PostureState): number {
  * diff means "forward" or "right" depends on which way the physical s'pot
  * kit is mounted, which can vary (e.g. a kit worn backwards). Rather than
  * assume one fixed mounting orientation for every kit, calibration step 2
- * (lean forward) and step 4 (lean right) detect the actual sign for THIS
+ * (lean forward) and step 3 (lean right) detect the actual sign for THIS
  * kit from the direction the user just leaned, and store it as
  * sagittalSign/lateralSign on the ClinicalBaseline (see IMUContext.tsx's
  * startCalibrationStep()). DEFAULT_SAGITTAL_SIGN/DEFAULT_LATERAL_SIGN below
