@@ -84,6 +84,7 @@ import {
   classifySpinePosture,
 } from "../lib/imuParser";
 import { DeskPostureState } from "../components/desk/mockDeskPostureData";
+import type { PostureSegment } from "../lib/sessionHighlights";
 import { toLocalDateKey } from "../lib/dateKey";
 
 // ── Storage keys ──────────────────────────────────────────────────────────────
@@ -338,7 +339,16 @@ export interface WalkSessionStats {
   scoreSumMs: number;
   /** When the current activity/form state began (for "time in current state"). */
   currentSince: number;
+  /**
+   * What happened when, for the end-of-s'troll replay: walking form states,
+   * or "standing_still". Only this app process's part of the s'troll (a
+   * resumed s'troll starts a new timeline).
+   */
+  timeline: PostureSegment[];
 }
+
+/** A finished s'troll as handed to registerStrollEnded listeners. */
+export type EndedStroll = WalkSessionStats & { endedAt: number };
 
 export interface InterventionAlert {
   state: PostureState;
@@ -431,6 +441,12 @@ export interface IMUContextValue {
    * (React state) isn't updated. Refs only, no re-render.
    */
   registerLiveStatus: (fn: LiveStatusListener | null) => void;
+  /**
+   * Called once each time a s'troll ends (end button, switching mode, or the
+   * data stalling), with its final totals and timeline, so the desk screen can
+   * show the end-of-s'troll summary however it ended.
+   */
+  registerStrollEnded: (fn: ((ended: EndedStroll) => void) | null) => void;
 }
 
 export type LiveStatusListener = (update: {
@@ -530,6 +546,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const strollPersistAtRef        = useRef(0);
   // True from an unexpected s'pot drop mid-s'troll until it reconnects (the prompt covers it).
   const strollDisconnectedRef     = useRef(false);
+  const strollEndedRef            = useRef<((ended: EndedStroll) => void) | null>(null);
 
   const strollAggregates = (ws: WalkSessionStats): strollSync.StrollAggregates => ({
     totalDurationMs: ws.trackedMs,
@@ -630,6 +647,13 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     const ws = walkSessionRef.current;
     if (!ws) return;
     const agg = strollAggregates(ws);
+    try {
+      strollEndedRef.current?.({
+        ...ws, stateMs: { ...ws.stateMs }, timeline: ws.timeline.map((seg) => ({ ...seg })), endedAt: Date.now(),
+      });
+    } catch (e) {
+      captureError(e, "stroll-ended-listener");
+    }
     const id = strollIdRef.current;
     const uid = userIdRef.current;
     if (id) {
@@ -659,9 +683,9 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         ? {
             startedAt: resume.startedAt, trackedMs: resume.trackedMs, walkingMs: resume.walkingMs,
             standingMs: resume.standingMs, stateMs: { ...resume.stateMs }, scoreSumMs: resume.scoreSumMs,
-            currentSince: now,
+            currentSince: now, timeline: [],
           }
-        : { startedAt: now, trackedMs: 0, walkingMs: 0, standingMs: 0, stateMs: {}, scoreSumMs: 0, currentSince: now };
+        : { startedAt: now, trackedMs: 0, walkingMs: 0, standingMs: 0, stateMs: {}, scoreSumMs: 0, currentSince: now, timeline: [] };
       setWalkSession(walkSessionRef.current);
       strollIdRef.current = resume?.strollId ?? null;
       strollWatchdogFiresAtRef.current = resume?.watchdogFiresAt ?? 0;
@@ -2074,6 +2098,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     liveStatusRef.current = fn;
   }, []);
 
+  const registerStrollEnded = useCallback((fn: ((ended: EndedStroll) => void) | null) => {
+    strollEndedRef.current = fn;
+  }, []);
+
   const bothConnected = topData.state.connected && bottomData.state.connected;
   useEffect(() => { if (!bothConnected) interruptSquat(); }, [bothConnected, interruptSquat]);
 
@@ -2153,6 +2181,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           } else {
             ws.standingMs += dt;
           }
+          // Timeline for the end-of-s'troll replay: extend the last stretch, or
+          // start a new one on a change (or after a gap, e.g. a s'pot drop).
+          const segState = activity === "walking" ? formState ?? "upright" : "standing_still";
+          const last = ws.timeline[ws.timeline.length - 1];
+          if (last && last.state === segState && last.endMs >= now - dt) last.endMs = now;
+          else ws.timeline.push({ state: segState, startMs: now - dt, endMs: now });
         }
         // Live status (Android notification / iOS Live Activity), also in the background.
         liveStatusRef.current?.({
@@ -2168,7 +2202,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         prev && prev.activity === next.activity && prev.state === next.state ? prev : next);
       if (ws && now - lastStatsPublishAt >= WALK_STATS_PUBLISH_MS) {
         lastStatsPublishAt = now;
-        setWalkSession({ ...ws, stateMs: { ...ws.stateMs } });
+        setWalkSession({ ...ws, stateMs: { ...ws.stateMs }, timeline: ws.timeline.slice() });
       }
     };
 
@@ -2230,6 +2264,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     setSessionStateTotals,
     registerStatsTick,
     registerLiveStatus,
+    registerStrollEnded,
   }), [
     squat, topData, bottomData, posture, bothConnected, sensorsReady,
     discoveredDevices, isScanning, scan, connect, disconnect, disconnectAll,
@@ -2241,7 +2276,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     shs, cpl, timeInCurrentStateMs, sessionDurationMs, sessionStartTimeMs,
     neckAlignmentPercent, shoulderBalancePercent, upperBackPercent,
     shouldNudge, activeIntervention, confirmMovement, dismissIntervention,
-    setSessionStateTotals, registerStatsTick, registerLiveStatus,
+    setSessionStateTotals, registerStatsTick, registerLiveStatus, registerStrollEnded,
   ]);
 
   return (

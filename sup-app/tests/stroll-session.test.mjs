@@ -223,3 +223,43 @@ test('an unexpected drop mid-s\'troll saves it and asks to reconnect or end', as
   assert.equal(s.ctx().activeMode, null);
   assert.equal(s.calls.strollEnd.length, 1);
 });
+
+// ─── End-of-s'troll summary hand-off ──────────────────────────────────────────
+
+test('a s’troll records a walking / standing timeline and hands it over once when it ends', async () => {
+  const s = await strolling();
+  const ended = [];
+  s.ctx().registerStrollEnded((e) => ended.push(e));
+  walk(s, 20 * SEC);
+  walk(s, 5 * SEC, { walking: false });
+  walk(s, 10 * SEC);
+  s.ctx().endMode();
+  s.rerender();
+  await flush();
+
+  assert.equal(ended.length, 1, 'once');
+  const e = ended[0];
+  assert.ok(e.endedAt >= e.startedAt);
+  const states = e.timeline.map((seg) => seg.state);
+  assert.ok(states.includes('upright'), 'walking form');
+  assert.ok(states.includes('standing_still'), 'standing still');
+  assert.ok(states.indexOf('standing_still') > states.indexOf('upright'), 'in order');
+  const timelineMs = e.timeline.reduce((sum, seg) => sum + seg.endMs - seg.startMs, 0);
+  assert.equal(timelineMs, e.trackedMs, 'the timeline covers exactly the tracked time');
+  assert.equal(e.trackedMs, s.calls.strollEnd[0].agg.totalDurationMs, 'same totals as the saved row');
+  for (let i = 1; i < e.timeline.length; i++) {
+    assert.notEqual(e.timeline[i].state, e.timeline[i - 1].state, 'neighbouring stretches differ');
+  }
+});
+
+test('switching from s’troll to s’it also hands the s’troll over for its summary', async () => {
+  const s = await strolling();
+  const ended = [];
+  s.ctx().registerStrollEnded((e) => ended.push(e));
+  walk(s, 5 * SEC);
+  s.ctx().startMode('desk');
+  s.rerender();
+  await flush();
+  assert.equal(ended.length, 1);
+  s.ctx().registerStrollEnded(null);
+});

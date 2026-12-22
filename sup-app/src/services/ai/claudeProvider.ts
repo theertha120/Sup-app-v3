@@ -1,6 +1,9 @@
 import { supabase } from "@/src/lib/supabase";
 import { captureFunctionError } from "@/src/lib/sentry";
-import { AIProvider, InsightColor, SessionInsightData, SessionInsightResult, SessionSummaryData, SessionSummaryResult } from "./aiProvider";
+import {
+  AIProvider, InsightColor, SessionInsightData, SessionInsightResult, SessionSummaryData, SessionSummaryResult,
+  StrollInsightData, StrollSummaryData,
+} from "./aiProvider";
 
 // Prompt-building and the actual Claude call live server-side, in
 // supabase/functions/session-coach — an EXPO_PUBLIC_* env var gets compiled
@@ -15,12 +18,15 @@ import { AIProvider, InsightColor, SessionInsightData, SessionInsightResult, Ses
 // EAS environment (confirmed via `eas env:list`), so every call 401'd. Do NOT
 // reintroduce a client-side ANTHROPIC_API_KEY read here.
 
+// `mode` picks the prompt: left out for s'it (what older deployments of the
+// function expect), "walk" for s'troll.
 async function invokeCoach<TResult>(
   kind: "insight" | "summary",
-  data: SessionInsightData | SessionSummaryData
+  data: SessionInsightData | SessionSummaryData | StrollInsightData | StrollSummaryData,
+  mode?: "walk",
 ): Promise<TResult> {
   const { data: result, error } = await supabase.functions.invoke("session-coach", {
-    body: { kind, data },
+    body: mode ? { kind, mode, data } : { kind, data },
   });
   if (error) {
     // Callers swallow this and show a fallback message, so report it here.
@@ -44,6 +50,16 @@ export const claudeProvider: AIProvider = {
 
   async getSessionSummary(data: SessionSummaryData): Promise<SessionSummaryResult> {
     const result = await invokeCoach<{ color?: string; message?: string }>("summary", data);
+    return normaliseResult(result);
+  },
+
+  async getStrollInsight(data: StrollInsightData): Promise<SessionInsightResult> {
+    const result = await invokeCoach<{ color?: string; message?: string }>("insight", data, "walk");
+    return normaliseResult(result);
+  },
+
+  async getStrollSummary(data: StrollSummaryData): Promise<SessionSummaryResult> {
+    const result = await invokeCoach<{ color?: string; message?: string }>("summary", data, "walk");
     return normaliseResult(result);
   },
 };

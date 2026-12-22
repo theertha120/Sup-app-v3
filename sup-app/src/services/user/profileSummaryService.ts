@@ -57,12 +57,13 @@ export async function fetchProfileSummary(userId: string, today: string = toLoca
       xp: Number(d.xp) || 0,
       totalDeskMs: d.total_desk_ms != null ? Number(d.total_desk_ms) : null,
       sessionCount: d.session_count != null ? Number(d.session_count) : null,
-      ...modeTime.get(d.date),
+      strollMs: modeTime.get(d.date)?.strollMs,
+      squatMs: modeTime.get(d.date)?.squatMs,
     }));
   // Days with only s'troll / s'quat have no posture_daily row.
   const seen = new Set(rows.map((r) => r.date));
   for (const [date, time] of modeTime) {
-    if (!seen.has(date)) rows.push({ date, xp: 0, totalDeskMs: null, sessionCount: null, ...time });
+    if (!seen.has(date)) rows.push({ date, xp: 0, totalDeskMs: null, sessionCount: null, strollMs: time.strollMs, squatMs: time.squatMs });
   }
 
   return {

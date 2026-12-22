@@ -39,6 +39,10 @@ export interface DailyPostureRow {
   strollMs?: number;
   /** s'quat time that day (squat_daily), when added by modeTimeService. */
   squatMs?: number;
+  /** Walking time per form state that day (stroll_daily.state_totals, ms). */
+  strollStateTotals?: Partial<Record<string, number>>;
+  /** s'quat reps per form that day (squat_daily.form_counts). */
+  squatFormCounts?: Partial<Record<string, number>>;
 }
 
 export interface DailyPosturePair {

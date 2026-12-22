@@ -36,6 +36,7 @@ import { colours } from "@/theme/colours";
 import { InfoButton, InfoModal, InfoModalEntry } from "@/src/components/ui/InfoModal";
 import { toLocalDateKey } from "@/src/lib/dateKey";
 import { formatSessionMins } from "@/src/lib/formatDuration";
+import ModeTabs, { type TrackingMode } from "@/src/components/ui/ModeTabs";
 
 export { default as ErrorBoundary } from "@/src/components/ui/ScreenErrorBoundary";
 
@@ -81,7 +82,7 @@ const STATS_METRIC_INFO: Record<string, InfoModalEntry> = {
   },
   breakdown: {
     title: "posture breakdown",
-    body: "the share of your tracked time spent in each posture state over the selected period such as upright, forward lean, slouched, and so on.",
+    body: "how your posture was split across each state (upright, forward lean, slouched, and so on) over the selected period. switch between the tabs:\n\n• s'it: share of your s'it time.\n• s'troll: share of your walking time (standing still isn't counted).\n• s'quat: share of your s'quats, by the form of each rep.",
   },
 };
 
@@ -123,6 +124,10 @@ export interface PageData {
   sessionModes: ModeMins[];
   hasData:     boolean[];
   stateTotals: Record<string, number>;
+  /** Walking time per form state over the page (s'troll). */
+  strollStateTotals: Record<string, number>;
+  /** s'quat reps per form over the page. */
+  squatFormCounts: Record<string, number>;
   periodScore: number | null; // XP earned over the whole page (added up)
   startDate:   string;
   endDate:     string;
@@ -198,6 +203,15 @@ function accumulateStateTotals(target: FullStateTotals, row: PosturePageRow | un
   }
 }
 
+// Adds one day's walking form (ms) and s'quat form (reps) into the page totals.
+function accumulateModeTotals(stroll: FullStateTotals, squat: FullStateTotals, row: PosturePageRow | undefined) {
+  if (!row) return;
+  for (const key of Object.keys(stroll) as (keyof FullStateTotals)[]) {
+    stroll[key] += row.strollStateTotals?.[key] ?? 0;
+    squat[key]  += row.squatFormCounts?.[key] ?? 0;
+  }
+}
+
 // XP earned across a set of days, added up (docs/xp.md); null if there are no days.
 function periodScoreOf(rows: (PosturePageRow | undefined)[]): number | null {
   const days = rows.filter((r): r is PosturePageRow => r !== undefined);
@@ -264,6 +278,12 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
 
   for (let p = 0; p < PAGES; p++) {
     const stateTotals: FullStateTotals = emptyStateTotals();
+    const strollTotals: FullStateTotals = emptyStateTotals();
+    const squatTotals: FullStateTotals = emptyStateTotals();
+    const addTotals = (r: PosturePageRow | undefined) => {
+      accumulateStateTotals(stateTotals, r);
+      accumulateModeTotals(strollTotals, squatTotals, r);
+    };
     if (range === "week") {
       // Calendar-day steps (setDate) rather than fixed 24h ms steps, so a
       // daylight-saving change can't shift a bar onto the wrong day.
@@ -275,7 +295,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
       const dayKeys = days.map(toDateKey);
       const dayRows = dayKeys.map((k) => rowByDate.get(k));
 
-      dayRows.forEach((r) => accumulateStateTotals(stateTotals, r));
+      dayRows.forEach(addTotals);
 
       pages.push({
         // The window is the 7 days ending today, not Mon–Sun, so label each bar by its own weekday.
@@ -286,6 +306,8 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         sessionModes: dayRows.map((r) => modeMinsOf(r)),
         hasData:     dayRows.map((r) => r !== undefined),
         stateTotals,
+        strollStateTotals: strollTotals,
+        squatFormCounts: squatTotals,
         periodScore: periodScoreOf(dayRows),
         startDate:   fmt(start),
         endDate:     fmt(end),
@@ -302,7 +324,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
       const end   = new Date(year, month + 1, 0);
 
       const rows = monthRows(start);
-      rows.forEach((r) => accumulateStateTotals(stateTotals, r));
+      rows.forEach(addTotals);
 
       // 7-day buckets: 1-7, 8-14, 15-21, 22-28, plus 29-end only when the
       // month has those days (no wk 5 for a 28-day february).
@@ -332,6 +354,8 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         sessionModes: weekly.map((w) => w.sessionModes),
         hasData:     weekly.map((w) => w.hasData),
         stateTotals,
+        strollStateTotals: strollTotals,
+        squatFormCounts: squatTotals,
         periodScore: periodScoreOf(rows),
         startDate:   fmt(start),
         endDate:     fmt(end),
@@ -346,7 +370,7 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
       const yearRows: PosturePageRow[] = [];
       const monthly = Array.from({ length: 12 }, (_, m) => {
         const bucketRows = monthRows(new Date(yr, m, 1));
-        bucketRows.forEach((r) => accumulateStateTotals(stateTotals, r));
+        bucketRows.forEach(addTotals);
         yearRows.push(...bucketRows);
         return {
           score:       periodScoreOf(bucketRows) ?? 0,
@@ -363,6 +387,8 @@ function buildPages(history: PosturePageRow[], range: Range): PageData[] {
         sessionModes: monthly.map((m) => m.sessionModes),
         hasData:     monthly.map((m) => m.hasData),
         stateTotals,
+        strollStateTotals: strollTotals,
+        squatFormCounts: squatTotals,
         periodScore: periodScoreOf(yearRows),
         startDate:   `1 jan ${yr}`,
         endDate:     `31 dec ${yr}`,
@@ -875,19 +901,28 @@ const barStyles = StyleSheet.create({
 
 // Posture breakdown
 
-// Stacked bar + list of each posture state's share of the page's summed time.
-// Tapping a segment or row opens its % popup.
+// What each mode's breakdown is a share of, for the popup and the empty state.
+const BREAKDOWN_OF: Record<TrackingMode, { popup: string; empty: string }> = {
+  desk:  { popup: "of s'it time",           empty: "no s'it tracked in this period." },
+  walk:  { popup: "of s'troll walking time", empty: "no s'troll walking in this period." },
+  squat: { popup: "of s'quats",             empty: "no s'quats in this period." },
+};
+
+// Stacked bar + list of each posture state's share of the page's summed time
+// (or, for s'quat, reps). Tapping a segment or row opens its % popup.
 const PostureBreakdown = React.memo(function PostureBreakdown({
-  stateTotals, range, activeKey, onOpenPopup, onClosePopup,
+  stateTotals, mode = "desk", range, activeKey, onOpenPopup, onClosePopup,
 }: {
   stateTotals: Record<string, number>;
+  mode?: TrackingMode;
   range: Range;
   activeKey: string | null;
   onOpenPopup: (chartId: string, key: string, info: PopupInfo) => void;
   onClosePopup: () => void;
 }) {
   const keys  = Object.keys(stateTotals);
-  const total = keys.reduce((s, k) => s + stateTotals[k], 0) || 1;
+  const sum   = keys.reduce((s, k) => s + stateTotals[k], 0);
+  const total = sum || 1;
   const pcts  = Object.fromEntries(keys.map((k) => [k, (stateTotals[k] / total) * 100]));
   for (const k of keys) if (isNaN(pcts[k])) pcts[k] = 0;
 
@@ -904,11 +939,13 @@ const PostureBreakdown = React.memo(function PostureBreakdown({
         y,
         value: Math.round(pcts[k] * 10) / 10, unit: "%",
         dateRange: SEGMENT_LABELS[k],
-        // A share of the period's summed time, not an average
-        avgLabel: "of session time",
+        // A share of the period's summed time (or reps), not an average
+        avgLabel: BREAKDOWN_OF[mode].popup,
       });
     });
   };
+
+  if (sum <= 0) return <Text style={bdStyles.empty}>{BREAKDOWN_OF[mode].empty}</Text>;
 
   return (
     <View>
@@ -953,7 +990,13 @@ const bdStyles = StyleSheet.create({
   dot:      { width: 7, height: 7, borderRadius: 4 },
   lbl:      { fontFamily: "Agrandir-Regular", fontSize: 12, color: PRIMARY_TEXT, opacity: 0.75 },
   val:      { fontFamily: "Agrandir-GrandHeavy", fontSize: 12, color: PRIMARY_TEXT },
+  empty:    { fontFamily: "Agrandir-Regular", fontSize: 12, color: PRIMARY_TEXT, opacity: 0.6, textAlign: "center", paddingVertical: 18 },
+  tabs:     { marginBottom: 10 },
 });
+
+/** The page totals the breakdown shows for a mode. */
+const breakdownTotals = (p: PageData, mode: TrackingMode) =>
+  mode === "walk" ? p.strollStateTotals : mode === "squat" ? p.squatFormCounts : p.stateTotals;
 
 // Main screen
 
@@ -970,6 +1013,8 @@ export default function StatsScreen() {
   }, [tutorialStep]);
 
   const [range, setRange]             = useState<Range>("week");
+  // Which mode the posture breakdown shows: s'it, s'troll or s'quat.
+  const [breakdownMode, setBreakdownMode] = useState<TrackingMode>("desk");
   const [activePopup, setActivePopup] = useState<ActivePopup | null>(null);
   const [activeMetricInfo, setActiveMetricInfo] = useState<string | null>(null);
   const { bottom: bottomInset } = useSafeAreaInsets();
@@ -1143,8 +1188,9 @@ export default function StatsScreen() {
             <SwipeCard key={range} pages={pages} onPageChange={closePopup} renderPage={(p) => (
               <>
                 <Text style={styles.cardTitle}>posture breakdown</Text>
+                <ModeTabs mode={breakdownMode} onChange={(m) => { closePopup(); setBreakdownMode(m); }} style={bdStyles.tabs} />
                 <PostureBreakdown
-                  stateTotals={p.stateTotals} range={range}
+                  stateTotals={breakdownTotals(p, breakdownMode)} mode={breakdownMode} range={range}
                   activeKey={activePopup?.chartId === "breakdown" ? (activePopup.index as string) : null}
                   onOpenPopup={openPopup}
                   onClosePopup={closePopup}
