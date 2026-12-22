@@ -9,10 +9,11 @@ export type SquatCoachSummary =
   | { status: 'error' };
 
 /** Lives in the tracking context, so switching screens cannot end or duplicate a request. */
-export function useSquatCoachSummary(active: boolean, userId: string | null) {
+export function useSquatCoachSummary(active: boolean, userId: string | null, onCompleted: (cycles: SquatCycle[], result: { message: string; color: InsightColor }) => void) {
   const [summary, setSummary] = useState<SquatCoachSummary | null>(null);
   const session = useRef<{ owner: string | null; cycles: SquatCycle[]; updates: string[] } | null>(null);
   const revision = useRef(0);
+  const completedCallback = useRef(onCompleted); completedCallback.current = onCompleted;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; revision.current++; }; }, []);
   useEffect(() => {
@@ -31,7 +32,10 @@ export function useSquatCoachSummary(active: boolean, userId: string | null) {
     setSummary({ status: 'loading' });
     void claudeProvider.getSquatSummary({ formCounts, previousUpdates: [...finished.updates], dailySummary: null })
       .then(result => {
-        if (mounted.current && revision.current === current) setSummary({ status: 'ready', ...result });
+        if (mounted.current && revision.current === current) {
+          setSummary({ status: 'ready', ...result });
+          completedCallback.current(finished.cycles, result);
+        }
       }).catch(() => {
         if (mounted.current && revision.current === current) setSummary({ status: 'error' });
       });
@@ -42,5 +46,8 @@ export function useSquatCoachSummary(active: boolean, userId: string | null) {
   const recordUpdate = useCallback((message: string) => {
     if (session.current) session.current.updates.push(message);
   }, []);
-  return { summary, recordCycles, recordUpdate };
+  const restoreSummary = useCallback((result: { message: string; color: InsightColor }) => {
+    if (!session.current) setSummary({ status: 'ready', ...result });
+  }, []);
+  return { summary, recordCycles, recordUpdate, restoreSummary };
 }

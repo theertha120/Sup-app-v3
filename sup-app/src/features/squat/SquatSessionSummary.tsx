@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import PressFeedback from '../../components/ui/PressFeedback';
 import { POSTURE_LABELS, type PostureState } from '../../lib/imuParser';
 import { colours } from '../../../theme/colours';
 import type { SquatCycle } from './squatTracker';
 import type { SquatCoachSummary } from './useSquatCoachSummary';
-import { SKIPPER_DISCLAIMER } from '../../services/ai/aiProvider';
+import { SKIPPER_BORDERS, SKIPPER_MASCOTS } from './skipMascots';
 
 const FORM_COLORS: Record<PostureState, string> = {
   upright: '#2E7D32', transition: '#98600A', forward_lean: '#B87415',
@@ -15,7 +15,6 @@ const FORM_COLORS: Record<PostureState, string> = {
 
 export default function SquatSessionSummary({ cycles, coachSummary }: { cycles: SquatCycle[]; coachSummary?: SquatCoachSummary | null }) {
   const [expanded, setExpanded] = useState(false);
-  const [showInfo, setShowInfo] = useState(false);
   if (!cycles.length && !coachSummary) return null;
   const counts = cycles.reduce<Partial<Record<PostureState, number>>>((result, cycle) => {
     result[cycle.form] = (result[cycle.form] ?? 0) + 1;
@@ -30,22 +29,24 @@ export default function SquatSessionSummary({ cycles, coachSummary }: { cycles: 
   for (let i = 0; i < remainder; i++) remainderOrder[i].percent++;
   const aligned = forms.find(item => item.form === 'upright')?.percent ?? 0;
   return <View style={s.card}>
-    <PressFeedback accessibilityRole="button" accessibilityLabel="last session summary"
-      accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={s.summaryToggle}>
-      <View style={s.detailText}>
-        <Text style={s.title}>last session</Text>
-        <Text style={s.label}>{cycles.length} squats{cycles.length ? ` · ${aligned}% good alignment` : ''}</Text>
-      </View>
-      <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={colours.primary}/>
-    </PressFeedback>
-    {coachSummary && <View style={[s.coach, { borderColor: coachSummary.status === 'ready' ? ({ green: '#55A96C', yellow: '#D6A43A', red: '#D96969' } as const)[coachSummary.color] : colours.border }]}>
-      <View style={s.row}><Text style={s.formLabel}>s'kipper says</Text>
-        <PressFeedback accessibilityRole="button" accessibilityLabel="about s'kipper summary" onPress={() => setShowInfo(!showInfo)}><Text style={s.formLabel}>ⓘ</Text></PressFeedback>
-      </View>
-      <Text style={s.formLabel}>{showInfo ? SKIPPER_DISCLAIMER.body : coachSummary.status === 'loading' ? "s'kipper is thinking..." : coachSummary.status === 'error' ? "couldn't reach s'kipper for your summary." : coachSummary.message}</Text>
-    </View>}
+    <View style={s.summaryHeader}>
+      <PressFeedback accessibilityRole="button" accessibilityLabel="session end summary"
+        accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={s.summaryToggle}>
+        <Text style={s.title}>session end summary</Text>
+      </PressFeedback>
+      <PressFeedback accessibilityRole="button" accessibilityLabel={expanded ? 'collapse session end summary' : 'expand session end summary'} onPress={() => setExpanded(!expanded)}>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={colours.primary}/>
+      </PressFeedback>
+    </View>
     {expanded && <>
-      <Text style={s.label}>back form · % of squats</Text>
+    <Text style={s.label}>{cycles.length} squats{cycles.length ? ` · ${aligned}% good alignment` : ''}</Text>
+    {coachSummary && <View style={s.coachRow}>
+      <Image source={SKIPPER_MASCOTS[coachSummary.status === 'ready' ? coachSummary.color : 'yellow']} style={s.mascot} resizeMode="contain" />
+      <View style={[s.coach, { borderColor: SKIPPER_BORDERS[coachSummary.status === 'ready' ? coachSummary.color : 'yellow'] }]}>
+      <Text style={s.formLabel}>{coachSummary.status === 'loading' ? "s'kipper is thinking..." : coachSummary.status === 'error' ? "couldn't reach s'kipper for your summary." : coachSummary.message}</Text>
+      </View>
+    </View>}
+      {!!cycles.length && <Text style={s.label}>back form · % of squats</Text>}
       {forms.map(({ form, percent, exact }) => <View key={form} style={s.category}
         accessible accessibilityLabel={`${POSTURE_LABELS[form]}, ${percent}% of squats`}>
         <View style={s.row}>
@@ -61,13 +62,15 @@ export default function SquatSessionSummary({ cycles, coachSummary }: { cycles: 
 }
 
 const s = StyleSheet.create({
-  card: { padding: 14, borderRadius: 20, backgroundColor: 'white', borderWidth: 1, borderColor: colours.border, gap: 12 },
-  title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 16, color: colours.primary },
-  summaryToggle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 10 },
+  card: { padding: 16, borderRadius: 20, backgroundColor: 'white', gap: 12 },
+  title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: '#1D014A', flexShrink: 1 },
+  summaryHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  summaryToggle: { flex: 1, minHeight: 44, justifyContent: 'center' },
   label: { fontFamily: 'Agrandir-Regular', fontSize: 13, lineHeight: 19, color: colours.textSecondary },
-  detailText: { flex: 1, gap: 4 },
   category: { gap: 6 },
-  coach: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 6 },
+  coachRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  mascot: { width: 70, height: 70 },
+  coach: { flex: 1, borderWidth: 2, borderRadius: 16, padding: 12, gap: 6 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   formLabel: { flex: 1, fontFamily: 'Agrandir-Regular', fontSize: 13, color: colours.textPrimary },
   percentage: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSquatSessionSync } from './useSquatSessionSync';
 import { useSquatCoachSummary } from './useSquatCoachSummary';
+import type { InsightColor } from '../../services/ai/aiProvider';
+import type { SquatCycle } from './squatTracker';
 import { POSTURE_LABELS, type ParsedIMU } from '../../lib/imuParser';
 import { createSquatTracker, type SquatReading } from './squatTracker';
 import {
@@ -16,7 +18,6 @@ const STORAGE_KEY = 'sup_squat_baseline_v2';
 
 export function useSquatTracking(active: boolean, userId: string | null = null) {
   const { onReading: syncReading, interrupt: interruptSync, syncError } = useSquatSessionSync(active, userId);
-  const { summary: coachSummary, recordCycles, recordUpdate } = useSquatCoachSummary(active, userId);
   const sessionKey = `sup_squat_last_session_v1:${userId ?? 'guest'}`;
   const [baseline, setBaseline] = useState<SquatBaseline | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -37,6 +38,14 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
   const lastEval = useRef(0);
   const alive = useRef(true);
   const saveChain = useRef(Promise.resolve());
+  const persistCoachSummary = useCallback((cycles: SquatCycle[], result: { message: string; color: InsightColor }) => {
+    const key = sessionKey;
+    const payload = JSON.stringify({ version: 1, savedAt: new Date().toISOString(), cycles, coachSummary: result });
+    saveChain.current = saveChain.current.then(() => AsyncStorage.setItem(key, payload))
+      .then(() => { if (alive.current && refs.current.sessionKey === key) setSessionError(null); })
+      .catch(() => { if (alive.current && refs.current.sessionKey === key) setSessionError('could not save your squat summary on your phone.'); });
+  }, [sessionKey]);
+  const { summary: coachSummary, recordCycles, recordUpdate, restoreSummary } = useSquatCoachSummary(active, userId, persistCoachSummary);
 
   useEffect(() => {
     alive.current = true;
@@ -57,16 +66,21 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     AsyncStorage.getItem(sessionKey).then(raw => {
       if (cancelled || !raw || refs.current.active || sessionRevision.current !== revision) return;
       const saved = JSON.parse(raw);
-      if (saved?.version !== 1 || !Array.isArray(saved.cycles) || !saved.cycles.length
+      if (saved?.version !== 1 || !Array.isArray(saved.cycles)
         || !saved.cycles.every((cycle: { number: number; durationMs: number; form: string }, index: number) =>
           cycle && cycle.number === index + 1 && Number.isFinite(cycle.durationMs) && cycle.durationMs > 0
           && Object.prototype.hasOwnProperty.call(POSTURE_LABELS, cycle.form))) return;
+      if (!saved.cycles.length && !saved.coachSummary) return;
       setReading({ phase: 'standing', excursion: 0, progress: 0, form: 'upright', ready: false, cycles: saved.cycles });
+      if (typeof saved.coachSummary?.message === 'string' && saved.coachSummary.message.trim()
+        && ['green', 'yellow', 'red'].includes(saved.coachSummary.color)) {
+        restoreSummary({ message: saved.coachSummary.message, color: saved.coachSummary.color });
+      }
     }).catch(() => {
       if (!cancelled) setSessionError('could not load your last squat session.');
     });
     return () => { cancelled = true; };
-  }, [sessionKey]);
+  }, [sessionKey, restoreSummary]);
   const cancelCapture = useCallback(() => {
     capture.current = null; setCapturing(false); setCountdown(0); setError(null);
   }, []);

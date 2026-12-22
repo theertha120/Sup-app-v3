@@ -30,6 +30,12 @@ test('ending a signed-in squat session generates a squat coach summary',async()=
  s.ctx().endMode();s.rerender();await flush();s.rerender();
  assert.equal(s.ctx().squat.coachSummary?.status,'ready');
  assert.equal(s.ctx().squat.coachSummary?.message,'squat summary');
+ const saved=JSON.parse(s.storage.store.get('sup_squat_last_session_v1:user-1'));
+ assert.equal(saved.coachSummary.message,'squat summary');
+ assert.equal(saved.cycles.length,1);
+ const reopened=setupImu({autoDesk:false,storage:s.storage});await flush();reopened.rerender();
+ assert.equal(reopened.ctx().squat.coachSummary?.message,'squat summary');
+ assert.equal(reopened.ctx().squat.reading.cycles.length,1);
 });
 test('disconnect and stale packets cannot complete an interrupted cycle',async()=>{
  const s=await setup();s.ctx().startMode('squat');s.rerender();s.stream(600);s.stream(1000,-40);

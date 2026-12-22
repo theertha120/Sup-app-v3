@@ -919,8 +919,7 @@ export default function DeskScreen() {
           {bothConnected && !squat.baseline && (
             <CalibrationBanner modeName="s'quat" onPress={() => setShowSquatCalibModal(true)} />
           )}
-          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} />
-          <SensorReadings />
+          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} sensorReadings={<SensorReadings />} />
         </>)}
 
         {mode === "desk" && (<>

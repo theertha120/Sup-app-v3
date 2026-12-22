@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import PressFeedback from '../../components/ui/PressFeedback';
 import { useAuth } from '../../contexts/AuthContext';
@@ -11,11 +12,14 @@ import { SKIPPER_DISCLAIMER, type InsightColor } from '../../services/ai/aiProvi
 import { sUpdatesService, type SUpdate } from '../../services/posture/s_updatesService';
 import { colours } from '../../../theme/colours';
 import type { SquatCycle } from './squatTracker';
+import { SKIPPER_BORDERS, SKIPPER_MASCOTS } from './skipMascots';
 
-const borders: Record<InsightColor, string> = { green: '#55A96C', yellow: '#D6A43A', red: '#D96969' };
 const COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
-export default function SquatUpdate({ cycles, active, onUpdate }: { cycles: SquatCycle[]; active: boolean; onUpdate: (message: string) => void }) {
+export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorReadings, summary }: {
+  cycles: SquatCycle[]; active: boolean; onUpdate: (message: string) => void; onEnd: () => void;
+  sensorReadings?: React.ReactNode; summary?: React.ReactNode;
+}) {
   const { userId } = useAuth();
   const { showToast } = useToast();
   const [visible, setVisible] = useState(false);
@@ -95,25 +99,40 @@ export default function SquatUpdate({ cycles, active, onUpdate }: { cycles: Squa
   };
   const close = () => { request.current++; pending.current = false; setVisible(false); setShowInfo(false); setLoading(false); };
   return <>
-    {active && <PressFeedback accessibilityRole="button" accessibilityLabel="s'update" accessibilityState={{ disabled: !historyLoaded }} disabled={!historyLoaded} style={styles.button} onPress={() => void open()}>
-      <Text style={styles.buttonText}>s'update</Text>
-    </PressFeedback>}
-    {history.length > 0 && <View style={styles.history}>
-      <PressFeedback accessibilityRole="button" accessibilityLabel="s'quat s'update history" accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}>
-        <Text style={styles.historyTitle}>s'update history {expanded ? '−' : '+'}</Text>
+    {active && <View style={styles.actionRow}>
+      <PressFeedback accessibilityRole="button" accessibilityLabel="s'update" accessibilityState={{ disabled: !historyLoaded }} disabled={!historyLoaded} style={styles.button} onPress={() => void open()}>
+        <Text style={styles.buttonText}>s'update</Text>
       </PressFeedback>
-      {expanded && history.map((entry, index) => <View key={entry.id ?? `${entry.created_at}-${index}`} style={[styles.historyEntry, { borderColor: borders[entry.color] }]}>
-        <Text style={styles.historyTime}>{entry.created_at ? new Date(entry.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''}</Text>
-        <Text style={styles.body}>{entry.text}</Text>
+      <PressFeedback accessibilityRole="button" accessibilityLabel="end s'quat" style={styles.endButton} onPress={onEnd}>
+        <Text style={styles.endButtonText}>end s'quat</Text>
+      </PressFeedback>
+    </View>}
+    {sensorReadings}
+    {(!!summary || history.length > 0) && <View style={styles.historySection}>
+      <Text style={styles.historyHeading}>recent history</Text>
+      {summary}
+      {history.length > 0 && <View style={styles.history}>
+      <PressFeedback accessibilityRole="button" accessibilityLabel="s'quat s'update history" accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={styles.historyToggle}>
+        <Text style={styles.historyTitle}>s'update history</Text>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color="#1D014A" />
+      </PressFeedback>
+      {expanded && history.map((entry, index) => <View key={entry.id ?? `${entry.created_at}-${index}`} style={styles.historyItem}>
+        <Image source={SKIPPER_MASCOTS[entry.color] ?? SKIPPER_MASCOTS.yellow} style={styles.historyMascot} resizeMode="contain" />
+        <View style={[styles.historyEntry, { borderColor: SKIPPER_BORDERS[entry.color] ?? SKIPPER_BORDERS.yellow }]}>
+          <Text style={styles.historyText}>{entry.text}</Text>
+          <Text style={styles.historyTime}>{entry.created_at ? `today, ${new Date(entry.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ''}</Text>
+        </View>
       </View>)}
+      </View>}
     </View>}
     <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
-      <View style={styles.overlay}><View style={[styles.card, { borderColor: borders[color] }]} accessibilityViewIsModal>
+      <View style={styles.overlay}><View style={[styles.card, { borderColor: SKIPPER_BORDERS[color] }]} accessibilityViewIsModal>
         <View style={styles.header}>
           <PressFeedback accessibilityRole="button" accessibilityLabel="about s'kipper" onPress={() => setShowInfo(!showInfo)}><Text style={styles.control}>ⓘ</Text></PressFeedback>
           <PressFeedback accessibilityRole="button" accessibilityLabel="close s'update" onPress={close}><Text style={styles.control}>×</Text></PressFeedback>
         </View>
         <Text style={styles.title}>{showInfo ? SKIPPER_DISCLAIMER.title : "s'update!"}</Text>
+        {!showInfo && <Image source={SKIPPER_MASCOTS[color]} style={styles.mascot} resizeMode="contain" />}
         <Text style={styles.body}>{showInfo ? SKIPPER_DISCLAIMER.body : loading ? "s'kipper is thinking..." : message}</Text>
       </View></View>
     </Modal>
@@ -121,16 +140,26 @@ export default function SquatUpdate({ cycles, active, onUpdate }: { cycles: Squa
 }
 
 const styles = StyleSheet.create({
-  button: { padding: 16, borderRadius: 24, alignItems: 'center', borderWidth: 1, borderColor: colours.primary, backgroundColor: 'white' },
-  buttonText: { color: colours.primary, fontFamily: 'Agrandir-Regular', fontSize: 16 },
-  overlay: { flex: 1, backgroundColor: 'rgba(29,1,74,0.35)', justifyContent: 'center', padding: 24 },
-  card: { backgroundColor: 'white', borderRadius: 24, borderWidth: 2, padding: 20, gap: 14 },
-  header: { flexDirection: 'row', justifyContent: 'space-between' },
+  actionRow: { flexDirection: 'row', gap: 12, alignSelf: 'stretch' },
+  button: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 30, backgroundColor: '#AB99FA' },
+  buttonText: { color: 'white', fontFamily: 'Agrandir-Regular', fontSize: 15 },
+  endButton: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 30, borderWidth: 1.5, borderColor: '#D32F2F', backgroundColor: 'white' },
+  endButtonText: { color: '#D32F2F', fontFamily: 'Agrandir-Regular', fontSize: 15 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 28 },
+  card: { backgroundColor: 'white', borderRadius: 24, borderWidth: 2.5, padding: 24, alignItems: 'center' },
+  header: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between' },
   control: { color: colours.primary, fontSize: 24, paddingHorizontal: 8 },
-  title: { color: colours.primary, fontFamily: 'Agrandir-GrandHeavy', fontSize: 22, textAlign: 'center' },
-  body: { color: colours.textPrimary, fontFamily: 'Agrandir-Regular', fontSize: 16, lineHeight: 24 },
+  title: { color: '#AB99FA', fontFamily: 'Agrandir-GrandHeavy', fontSize: 22, textAlign: 'center', marginBottom: 12 },
+  mascot: { width: 160, height: 160, marginBottom: 8 },
+  body: { color: '#333', fontFamily: 'Agrandir-Regular', fontSize: 17, lineHeight: 25, textAlign: 'center', marginBottom: 12 },
+  historySection: { alignSelf: 'stretch', marginTop: 24, marginBottom: 8, gap: 12 },
+  historyHeading: { fontSize: 28, fontFamily: 'Agrandir-GrandHeavy', color: '#1D014A' },
   history: { backgroundColor: 'white', padding: 16, borderRadius: 20, gap: 12 },
-  historyTitle: { color: colours.primary, fontFamily: 'Agrandir-GrandHeavy', fontSize: 16 },
-  historyEntry: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 5 },
-  historyTime: { fontFamily: 'Agrandir-Regular', fontSize: 12, color: colours.textSecondary },
+  historyToggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  historyTitle: { color: '#1D014A', fontFamily: 'Agrandir-GrandHeavy', fontSize: 18 },
+  historyItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  historyMascot: { width: 70, height: 70 },
+  historyEntry: { flex: 1, borderWidth: 2, borderRadius: 16, padding: 12, gap: 5 },
+  historyText: { fontFamily: 'Agrandir-Regular', fontSize: 13, lineHeight: 19, color: '#333' },
+  historyTime: { fontFamily: 'Agrandir-Regular', fontSize: 11, color: '#AB99FA' },
 });

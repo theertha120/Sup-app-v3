@@ -51,7 +51,7 @@ test('ending a squat sends the finished session and ignores a late reply after a
     '../../services/ai/claudeProvider': { claudeProvider: { getSquatSummary: data => { calls.push(data); return new Promise(resolve => { finish = resolve; }); } } },
   }});
   let active = false;
-  const mounted = hooks.mount(() => mod.useSquatCoachSummary(active, 'user-1'));
+  const mounted = hooks.mount(() => mod.useSquatCoachSummary(active, 'user-1', () => {}));
   mounted.render(); active = true; let result = mounted.render();
   result.recordCycles([{ form: 'upright' }, { form: 'tilted_right' }]);
   result.recordUpdate('earlier squat update');
@@ -78,9 +78,11 @@ test('squat update sends only current reps and previous successful squat updates
   const showToast = message => toasts.push(message);
   const mod = loadTs('src/features/squat/SquatUpdate.tsx', { globals: clock, mocks: {
     react: hooks.react,
-    'react-native': { Modal: 'Modal', Text: 'Text', View: 'View', StyleSheet: { create: x => x } },
+    'react-native': { Image: 'Image', Modal: 'Modal', Text: 'Text', View: 'View', StyleSheet: { create: x => x } },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
     '@react-native-async-storage/async-storage': fakeAsyncStorage(),
     '../../components/ui/PressFeedback': { default: 'Button' },
+    './skipMascots': { SKIPPER_MASCOTS: { green: 'green', yellow: 'yellow', red: 'red' }, SKIPPER_BORDERS: { green: 'green', yellow: 'yellow', red: 'red' } },
     '../../contexts/AuthContext': { useAuth: () => ({ userId: 'user-1' }) },
     '../../contexts/ToastContext': { useToast: () => ({ showToast }) },
     '../../lib/supabase': { supabase: { auth: { getUser: async () => ({ data: { user: null } }) } } },
@@ -90,13 +92,20 @@ test('squat update sends only current reps and previous successful squat updates
       saveSUpdate: async (...args) => saved.push(args),
     } },
   }});
-  const mounted = hooks.mount(() => mod.default({ active: true, onUpdate() {}, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
+  const mounted = hooks.mount(() => mod.default({ active: true, onUpdate() {}, onEnd() {}, sensorReadings: { type: 'Sensors', props: {} }, summary: { type: 'Summary', props: {} }, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
   let tree = mounted.render(); await flush(); tree = mounted.render();
   const press = label => nodes(tree).find(n => n.props?.accessibilityLabel === label).props.onPress();
   press("s'update"); await flush(); tree = mounted.render();
   assert.deepEqual(calls[0], { formCounts: { upright: 1, tilted_right: 1 }, previousUpdates: [], dailySummary: null });
   assert.deepEqual(saved[0], ['user-1', 'update 1', 'yellow', undefined, 'squat']);
   assert.ok(nodes(tree).some(n => n.props?.accessibilityLabel === "s'quat s'update history"));
+  const all = nodes(tree);
+  assert.ok(all.findIndex(n => n.type === 'Sensors') < all.findIndex(n => n.type === 'Summary'));
+  assert.ok(all.findIndex(n => n.type === 'Summary') < all.findIndex(n => n.props?.accessibilityLabel === "s'quat s'update history"));
+  assert.ok(all.some(n => n.type === 'Image' && n.props.source === 'yellow'));
+  assert.ok(all.some(n => n.type === 'View' && n.props.style?.flexDirection === 'row'
+    && nodes(n).some(child => child.props?.accessibilityLabel === "s'update")
+    && nodes(n).some(child => child.props?.accessibilityLabel === "end s'quat")));
   press("close s'update"); tree = mounted.render();
   press("s'update"); await flush(); tree = mounted.render();
   assert.equal(calls.length, 1); assert.match(toasts[0], /you can s'update again at/);

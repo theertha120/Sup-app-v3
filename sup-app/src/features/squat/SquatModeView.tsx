@@ -8,8 +8,9 @@ import SquatFigure from './SquatFigure';
 import SquatSessionSummary from './SquatSessionSummary';
 import SquatUpdate from './SquatUpdate';
 import { PHASE_LABELS } from './squatTracker';
-export default function SquatModeView({ onStart }: {
+export default function SquatModeView({ onStart, sensorReadings }: {
     onStart: () => void;
+    sensorReadings?: React.ReactNode;
 }) {
     const { squat, activeMode, endMode, bothConnected } = useIMUContext();
     const running = activeMode === 'squat', live = running && squat.available && bothConnected;
@@ -27,13 +28,12 @@ export default function SquatModeView({ onStart }: {
       {live && r && <Text style={styles.text}>back form · {POSTURE_LABELS[r.form]}</Text>}
       {!running && <Text style={styles.text}>{!bothConnected ? 'connect both s’pots to begin.' : !squat.baseline ? 'tap ‘calibration needed’ above to calibrate s’quat.' : activeMode ? 'another mode is running. tap ‘switch to s’quat’ to start tracking your squatting posture.' : 'tap ‘start s’quat’ to start tracking your squatting posture.'}</Text>}
     </View>
-    {running ? <>
-      <PressFeedback style={styles.button} onPress={endMode}><Text style={styles.buttonText}>end s’quat</Text></PressFeedback>
-    </> : squat.baseline ? <>
+    {!running && squat.baseline ? <>
       <PressFeedback style={[styles.button, !canStart && { opacity: 0.4 }]} disabled={!canStart} onPress={onStart}><Text style={styles.buttonText}>{activeMode ? 'switch to s’quat' : 'start s’quat'}</Text></PressFeedback>
     </> : null}
-    <SquatUpdate active={running} cycles={r?.ready ? r.cycles : []} onUpdate={squat.recordUpdate} />
-    {!running && (!!r?.cycles.length || squat.coachSummary) && <SquatSessionSummary cycles={r?.cycles ?? []} coachSummary={squat.coachSummary} />}
+    <SquatUpdate active={running} cycles={r?.ready ? r.cycles : []} onUpdate={squat.recordUpdate} onEnd={endMode}
+      sensorReadings={sensorReadings}
+      summary={!running && (!!r?.cycles.length || squat.coachSummary) ? <SquatSessionSummary cycles={r?.cycles ?? []} coachSummary={squat.coachSummary} /> : null} />
     {!!squat.syncError && <Text style={styles.note}>{squat.syncError}</Text>}
     {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
   </View>;
