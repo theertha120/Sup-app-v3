@@ -9,10 +9,11 @@ import SquatSessionSummary from './SquatSessionSummary';
 import SquatUpdate from './SquatUpdate';
 import { PHASE_LABELS } from './squatTracker';
 import type { useSquatUpdateHistory } from './useSquatUpdateHistory';
-export default function SquatModeView({ onStart, sensorReadings, updateHistory }: {
+export default function SquatModeView({ onStart, sensorReadings, updateHistory, onScrubbingChange }: {
     onStart: () => void;
     sensorReadings?: React.ReactNode;
     updateHistory: ReturnType<typeof useSquatUpdateHistory>;
+    onScrubbingChange?: (dragging: boolean) => void;
 }) {
     const { squat, activeMode, endMode, bothConnected } = useIMUContext();
     const running = activeMode === 'squat', live = running && squat.available && bothConnected;
@@ -35,7 +36,7 @@ export default function SquatModeView({ onStart, sensorReadings, updateHistory }
     </> : null}
     <SquatUpdate active={running} cycles={r?.ready ? r.cycles : []} onUpdate={squat.recordUpdate} onEnd={endMode} updateHistory={updateHistory}
       sensorReadings={sensorReadings}
-      summary={!running && (!!r?.cycles.length || squat.coachSummary) ? <SquatSessionSummary cycles={r?.cycles ?? []} coachSummary={squat.coachSummary} /> : null} />
+      summary={!running && (!!r?.cycles.length || squat.coachSummary || squat.replay) ? <SquatSessionSummary cycles={r?.cycles ?? []} coachSummary={squat.coachSummary} replay={squat.replay} onScrubbingChange={onScrubbingChange} /> : null} />
     {!!squat.syncError && <Text style={styles.note}>{squat.syncError}</Text>}
     {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
   </View>;

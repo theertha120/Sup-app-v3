@@ -7,15 +7,17 @@ import { colours } from '../../../theme/colours';
 import type { SquatCycle } from './squatTracker';
 import type { SquatCoachSummary } from './useSquatCoachSummary';
 import { SKIPPER_BORDERS, SKIPPER_MASCOTS } from './skipMascots';
+import SquatReplay from './SquatReplay';
+import type { SquatReplay as Replay } from './useSquatReplay';
 
 const FORM_COLORS: Record<PostureState, string> = {
   upright: '#2E7D32', transition: '#98600A', forward_lean: '#B87415',
   slouched: '#8256A5', severe: '#B3261E', tilted_left: '#247D78', tilted_right: '#A03D62',
 };
 
-export default function SquatSessionSummary({ cycles, coachSummary }: { cycles: SquatCycle[]; coachSummary?: SquatCoachSummary | null }) {
+export default function SquatSessionSummary({ cycles, coachSummary, replay, onScrubbingChange }: { cycles: SquatCycle[]; coachSummary?: SquatCoachSummary | null; replay?: Replay | null; onScrubbingChange?: (dragging: boolean) => void }) {
   const [expanded, setExpanded] = useState(false);
-  if (!cycles.length && !coachSummary) return null;
+  if (!cycles.length && !coachSummary && !replay) return null;
   const counts = cycles.reduce<Partial<Record<PostureState, number>>>((result, cycle) => {
     result[cycle.form] = (result[cycle.form] ?? 0) + 1;
     return result;
@@ -39,6 +41,7 @@ export default function SquatSessionSummary({ cycles, coachSummary }: { cycles: 
       </PressFeedback>
     </View>
     {expanded && <>
+    <SquatReplay replay={replay} onScrubbingChange={onScrubbingChange}/>
     <Text style={s.label}>{cycles.length} squats{cycles.length ? ` · ${aligned}% good alignment` : ''}</Text>
     {coachSummary && <View style={s.coachRow}>
       <Image source={SKIPPER_MASCOTS[coachSummary.status === 'ready' ? coachSummary.color : 'yellow']} style={s.mascot} resizeMode="contain" />

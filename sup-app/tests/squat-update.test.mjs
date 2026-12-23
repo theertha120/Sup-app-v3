@@ -102,7 +102,8 @@ test('squat update sends only current reps and previous successful squat updates
   const press = label => nodes(tree).find(n => n.props?.accessibilityLabel === label).props.onPress();
   press("s'update"); await flush(); tree = mounted.render();
   assert.deepEqual(calls[0], { formCounts: { upright: 1, tilted_right: 1 }, previousUpdates: [], dailySummary: null });
-  assert.deepEqual(saved[0], ['user-1', 'update 1', 'yellow', undefined, 'squat']);
+  assert.deepEqual(saved[0].slice(0, 5), ['user-1', 'update 1', 'yellow', undefined, 'squat']);
+  assert.match(saved[0][5], /^[0-9a-f-]{36}$/);
   assert.ok(nodes(tree).some(n => n.props?.accessibilityLabel === "s'quat s'update history"));
   const all = nodes(tree);
   assert.ok(all.findIndex(n => n.type === 'Sensors') < all.findIndex(n => n.type === 'Summary'));

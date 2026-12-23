@@ -12,15 +12,18 @@ export interface SUpdate {
 
 export const sUpdatesService = {
   // Save a new s'update
-  async saveSUpdate(userId: string, text: string, color: "green" | "yellow" | "red", sessionId?: string, mode: 'desk' | 'squat' = 'desk') {
-    const { data, error } = await supabase.from("s_updates").insert({
+  async saveSUpdate(userId: string, text: string, color: "green" | "yellow" | "red", sessionId?: string, mode: 'desk' | 'squat' = 'desk', id?: string, createdAt?: string) {
+    const row = {
+      ...(id ? { id } : {}),
       user_id: userId,
       text,
       color,
       session_id: sessionId,
       mode,
-      created_at: new Date().toISOString(),
-    });
+      created_at: createdAt ?? new Date().toISOString(),
+    };
+    // Stable IDs make a retry safe even if the previous response was lost.
+    const { data, error } = id ? await supabase.from("s_updates").upsert(row, { onConflict: 'id', ignoreDuplicates: true }) : await supabase.from("s_updates").insert(row);
 
     if (error) {
       console.error("[s_updates] Error saving s'update:", error);

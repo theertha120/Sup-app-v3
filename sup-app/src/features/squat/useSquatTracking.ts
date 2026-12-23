@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSquatSessionSync } from './useSquatSessionSync';
 import { useSquatCoachSummary } from './useSquatCoachSummary';
+import { useSquatReplay } from './useSquatReplay';
 import type { InsightColor } from '../../services/ai/aiProvider';
 import type { SquatCycle } from './squatTracker';
 import { POSTURE_LABELS, type ParsedIMU } from '../../lib/imuParser';
@@ -17,6 +18,7 @@ export { SQUAT_STEPS };
 const STORAGE_KEY = 'sup_squat_baseline_v2';
 
 export function useSquatTracking(active: boolean, userId: string | null = null) {
+  const { replay, record: recordReplay, interrupt: interruptReplay } = useSquatReplay(active, userId);
   const { onReading: syncReading, interrupt: interruptSync, syncError } = useSquatSessionSync(active, userId);
   const sessionKey = `sup_squat_last_session_v1:${userId ?? 'guest'}`;
   const [baseline, setBaseline] = useState<SquatBaseline | null>(null);
@@ -93,6 +95,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     }
   }, [active, baseline, cancelCapture, sessionKey]);
   const interrupt = useCallback(() => {
+    interruptReplay();
     interruptSync();
     packets.current = { top:null,bottom:null,topAt:0,bottomAt:0 };
     tracker.current?.interrupt(); setAvailable(false);
@@ -100,7 +103,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
       capture.current = null; setCapturing(false); setCountdown(0);
       setError('readings interrupted. reconnect both s’pots and retry this step.');
     }
-  }, [interruptSync]);
+  }, [interruptSync, interruptReplay]);
   useEffect(() => {
     const timer = setInterval(() => {
       const p = packets.current;
@@ -175,6 +178,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     }
     if (refs.current.active && tracker.current) {
       const next = tracker.current.update(top,bottom,now);
+      recordReplay(next, now);
       setReading(next);
       recordCycles(next.cycles);
       syncReading(next.cycles, now);
@@ -188,7 +192,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
           .catch(() => { if (alive.current && refs.current.sessionKey === key) setSessionError('could not save this squat session on your phone.'); });
       }
     }
-  }, [interrupt, syncReading, recordCycles]);
+  }, [interrupt, syncReading, recordCycles, recordReplay]);
   const captureStep = useCallback((index = step) => {
     if (!loaded || !available || refs.current.active || capture.current || index < 0 || index >= SQUAT_STEPS.length) return;
     const prerequisite = calibrationPrerequisite(refs.current.captures,index);
@@ -204,7 +208,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
-  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,
+  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,
     captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
 }

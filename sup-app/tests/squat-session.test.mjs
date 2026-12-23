@@ -242,3 +242,16 @@ test('squat reconnect choice keeps the same session and excludes the disconnecte
  assert.equal(s.calls.squatSave.at(-1).id,id);assert.equal(s.calls.squatSave.at(-1).squatCount,2);
  assert.ok(s.calls.squatSave.at(-1).totalDurationMs<15000);
 });
+
+test('squat replay records movement and gaps, then restores the latest trace after reopening',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();
+ s.dropped('bottom');s.rerender();s.clock.advance(2000);s.connected('bottom');s.rerender();s.cycle();
+ s.ctx().endMode();s.rerender();await flush();s.rerender();
+ const replay=s.ctx().squat.replay;
+ assert.ok(replay.samples.length>2);
+ assert.ok(replay.samples.some(sample=>sample.progress>0.3));
+ assert.ok(replay.samples.some(sample=>sample.gap));
+ assert.equal(replay.samples.at(-1).reps,2);
+ const reopened=setupImu({autoDesk:false,storage:s.storage});await flush();reopened.rerender();
+ assert.equal(reopened.ctx().squat.replay.samples.at(-1).reps,2);
+});

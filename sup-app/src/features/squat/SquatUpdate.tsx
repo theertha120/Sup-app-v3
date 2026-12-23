@@ -8,7 +8,7 @@ import { supabase } from '../../lib/supabase';
 import { toLocalDateKey } from '../../lib/dateKey';
 import { claudeProvider } from '../../services/ai/claudeProvider';
 import { SKIPPER_DISCLAIMER, type InsightColor } from '../../services/ai/aiProvider';
-import { sUpdatesService, type SUpdate } from '../../services/posture/s_updatesService';
+import type { SUpdate } from '../../services/posture/s_updatesService';
 import { colours } from '../../../theme/colours';
 import type { SquatCycle } from './squatTracker';
 import { SKIPPER_BORDERS, SKIPPER_MASCOTS } from './skipMascots';
@@ -28,7 +28,7 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
   const [message, setMessage] = useState('');
   const [color, setColor] = useState<InsightColor>('yellow');
   const [showInfo, setShowInfo] = useState(false);
-  const { history, historyLoaded, lastRequest, recordAttempt, addUpdate } = updateHistory;
+  const { history, historyLoaded, lastRequest, recordAttempt, addUpdate, saveUpdate } = updateHistory;
   const [expanded, setExpanded] = useState(false);
   const previous = useRef<string[]>([]);
   const request = useRef(0);
@@ -44,7 +44,6 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
       showToast(`you can s'update again at ${next}`, 'error');
       return;
     }
-    recordAttempt(userId, now);
     pending.current = true;
     const current = ++request.current;
     const formCounts: Record<string, number> = {};
@@ -64,12 +63,13 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
       if (current !== request.current) return;
       setMessage(result.message); setColor(result.color);
       if (result.message) {
+        // A delivered update, rather than an attempted request, starts the cooldown.
+        recordAttempt(userId, Date.now());
         previous.current.push(result.message);
         onUpdate(result.message);
         const saved: SUpdate = { user_id: userId, text: result.message, color: result.color, mode: 'squat', created_at: new Date().toISOString() };
         addUpdate(saved);
-        void sUpdatesService.saveSUpdate(userId, result.message, result.color, undefined, 'squat')
-          .catch(() => showToast("couldn't save your s'update history.", 'error'));
+        void saveUpdate(saved).catch(() => showToast("s'update save pending — we'll retry automatically.", 'error'));
       }
     } catch {
       if (current === request.current) setMessage("couldn't reach s'kipper right now, try again in a moment!");
@@ -77,7 +77,7 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
       if (current === request.current) { pending.current = false; setLoading(false); }
     }
   };
-  const close = () => { request.current++; pending.current = false; setVisible(false); setShowInfo(false); setLoading(false); };
+  const close = () => { setVisible(false); setShowInfo(false); };
   return <>
     {active && <View style={styles.actionRow}>
       <PressFeedback accessibilityRole="button" accessibilityLabel="s'update" accessibilityState={{ disabled: !historyLoaded }} disabled={!historyLoaded} style={styles.button} onPress={() => void open()}>

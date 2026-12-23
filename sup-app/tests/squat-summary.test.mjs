@@ -18,6 +18,7 @@ function setup(cycles, coachSummary) {
   './skipMascots':{ SKIPPER_MASCOTS:{green:'green',yellow:'yellow',red:'red'}, SKIPPER_BORDERS:{green:'green',yellow:'yellow',red:'red'} },
   '../../components/ui/InfoModal':{InfoButton:'InfoButton',InfoModal:'InfoModal'},
   '@expo/vector-icons':{Ionicons:'Icon'},'../../components/ui/PressFeedback':{default:'Button'},
+  './SquatReplay':{default:'Replay'},
  }}).default;
  return mount(()=>Summary({cycles,coachSummary}));
 }
