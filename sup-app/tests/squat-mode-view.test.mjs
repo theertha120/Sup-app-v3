@@ -7,6 +7,11 @@ function text(tree) {
   if (tree == null || typeof tree === 'boolean') return '';
   return typeof tree === 'object' ? text(tree.props?.children) : String(tree);
 }
+function nodes(tree) {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...nodes(tree.props?.children)];
+}
 function view({ connected = true, baseline = {}, running = false } = {}) {
   const { react, mount } = miniReact();
   const squat = { baseline, available: true, loaded: true, reading: { ready: true, cycles: Array(23).fill({ form: 'upright' }) } };
@@ -16,14 +21,18 @@ function view({ connected = true, baseline = {}, running = false } = {}) {
     '../../components/ui/PressFeedback': { default: 'Button' },
     './SquatFigure': { default: 'Figure' }, './SquatSessionSummary': { default: 'Summary' }, './SquatUpdate': { default: 'Update' },
   }}).default;
-  return text(mount(() => component({ onStart() {} })).render());
+  return mount(() => component({ onStart() {} })).render();
 }
 test('idle calibrated squat screen shows start guidance; live session still shows its count', () => {
-  assert.match(view(), /tap ‘start s’quat’ to start tracking your squatting posture/);
-  assert.doesNotMatch(view(), /23last session/);
-  assert.match(view({ running: true }), /23squats/);
+  assert.match(text(view()), /tap ‘start s’quat’ to start tracking your squatting posture/);
+  assert.doesNotMatch(text(view()), /23last session/);
+  assert.match(text(view()), /start s’quat/);
+  assert.match(text(view({ running: true })), /23squats/);
 });
 test('disconnected squat screen retains its connection guidance', () => {
-  assert.match(view({ connected: false }), /connect both s’pots to begin/);
-  assert.match(view({ connected: false, baseline: null }), /connect both s’pots to begin/);
+  for (const baseline of [{}, null]) {
+    const tree = view({ connected: false, baseline });
+    assert.match(text(tree), /connect both s’pots to begin/);
+    assert.equal(nodes(tree).some(node => node.type === 'Button' && text(node).includes('start s’quat')), false);
+  }
 });

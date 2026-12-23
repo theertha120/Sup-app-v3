@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Modal, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import PressFeedback from '../../components/ui/PressFeedback';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -13,12 +12,14 @@ import { sUpdatesService, type SUpdate } from '../../services/posture/s_updatesS
 import { colours } from '../../../theme/colours';
 import type { SquatCycle } from './squatTracker';
 import { SKIPPER_BORDERS, SKIPPER_MASCOTS } from './skipMascots';
+import type { useSquatUpdateHistory } from './useSquatUpdateHistory';
 
 const COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
-export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorReadings, summary }: {
+export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorReadings, summary, updateHistory }: {
   cycles: SquatCycle[]; active: boolean; onUpdate: (message: string) => void; onEnd: () => void;
   sensorReadings?: React.ReactNode; summary?: React.ReactNode;
+  updateHistory: ReturnType<typeof useSquatUpdateHistory>;
 }) {
   const { userId } = useAuth();
   const { showToast } = useToast();
@@ -27,33 +28,13 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
   const [message, setMessage] = useState('');
   const [color, setColor] = useState<InsightColor>('yellow');
   const [showInfo, setShowInfo] = useState(false);
-  const [history, setHistory] = useState<SUpdate[]>([]);
+  const { history, historyLoaded, lastRequest, recordAttempt, addUpdate } = updateHistory;
   const [expanded, setExpanded] = useState(false);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
   const previous = useRef<string[]>([]);
   const request = useRef(0);
   const pending = useRef(false);
-  const lastRequest = useRef(0);
   useEffect(() => () => { request.current++; }, []);
   useEffect(() => { previous.current = []; request.current++; pending.current = false; setVisible(false); setLoading(false); }, [active, userId]);
-  useEffect(() => {
-    let cancelled = false;
-    setHistory([]); setHistoryLoaded(false); lastRequest.current = 0;
-    if (!userId) { setHistoryLoaded(true); return; }
-    const key = `sup_squat_supdate_last:${userId}`;
-    void Promise.all([
-      sUpdatesService.getTodaySUpdates(userId, 'squat'),
-      sUpdatesService.getRecentSUpdates(userId, 1, 'squat'),
-      AsyncStorage.getItem(key).catch(() => null),
-    ]).then(([today, recent, local]) => {
-      if (cancelled) return;
-      setHistory(today);
-      lastRequest.current = Math.max(Number(local) || 0, Date.parse(recent[0]?.created_at ?? '') || 0);
-    }).catch(() => { if (!cancelled) showToast("couldn't load your s'update history.", 'error'); })
-      .finally(() => { if (!cancelled) setHistoryLoaded(true); });
-    return () => { cancelled = true; };
-  }, [userId, showToast]);
-
   const open = async () => {
     if (pending.current || !active || !historyLoaded) return;
     if (!userId) { showToast("sign in to use s'update.", 'error'); return; }
@@ -63,8 +44,7 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
       showToast(`you can s'update again at ${next}`, 'error');
       return;
     }
-    lastRequest.current = now;
-    void AsyncStorage.setItem(`sup_squat_supdate_last:${userId}`, String(now)).catch(() => {});
+    recordAttempt(userId, now);
     pending.current = true;
     const current = ++request.current;
     const formCounts: Record<string, number> = {};
@@ -87,7 +67,7 @@ export default function SquatUpdate({ cycles, active, onUpdate, onEnd, sensorRea
         previous.current.push(result.message);
         onUpdate(result.message);
         const saved: SUpdate = { user_id: userId, text: result.message, color: result.color, mode: 'squat', created_at: new Date().toISOString() };
-        setHistory(rows => [saved, ...rows]);
+        addUpdate(saved);
         void sUpdatesService.saveSUpdate(userId, result.message, result.color, undefined, 'squat')
           .catch(() => showToast("couldn't save your s'update history.", 'error'));
       }

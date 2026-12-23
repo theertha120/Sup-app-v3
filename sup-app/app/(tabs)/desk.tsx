@@ -1,4 +1,6 @@
 import SquatModeView from "../../src/features/squat/SquatModeView";
+import { useSquatUpdateHistory } from "../../src/features/squat/useSquatUpdateHistory";
+import { useAuth } from "../../src/contexts/AuthContext";
 import PressFeedback from "@/src/components/ui/PressFeedback";
 import TutorialActions from "@/src/components/onboarding/TutorialActions";
 import React, { useState, useEffect, useRef, useCallback } from "react";
@@ -440,6 +442,8 @@ export default function DeskScreen() {
   });
 
   const { showToast } = useToast();
+  const { userId } = useAuth();
+  const squatUpdateHistory = useSquatUpdateHistory(userId, showToast);
   const { tutorialStep, setTutorialStep } = useTutorial();
   const [lastUpdateClickAt, setLastUpdateClickAt] = useState<number | null>(null);
 
@@ -919,7 +923,7 @@ export default function DeskScreen() {
           {bothConnected && !squat.baseline && (
             <CalibrationBanner modeName="s'quat" onPress={() => setShowSquatCalibModal(true)} />
           )}
-          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} sensorReadings={<SensorReadings />} />
+          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} sensorReadings={<SensorReadings />} updateHistory={squatUpdateHistory} />
         </>)}
 
         {mode === "desk" && (<>

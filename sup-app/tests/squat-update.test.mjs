@@ -76,23 +76,28 @@ function nodes(tree) {
 test('squat update sends only current reps and previous successful squat updates', async () => {
   const hooks = miniReact(), calls = [], saved = [], toasts = [], clock = fakeClock(Date.UTC(2026, 11, 20));
   const showToast = message => toasts.push(message);
+  const storage = fakeAsyncStorage();
+  const updateService = {
+    getTodaySUpdates: async () => [], getRecentSUpdates: async () => [],
+    saveSUpdate: async (...args) => saved.push(args),
+  };
+  const historyHook = loadTs('src/features/squat/useSquatUpdateHistory.ts', { globals: clock, mocks: {
+    react: hooks.react, '@react-native-async-storage/async-storage': storage,
+    '../../services/posture/s_updatesService': { sUpdatesService: updateService },
+  }}).useSquatUpdateHistory;
   const mod = loadTs('src/features/squat/SquatUpdate.tsx', { globals: clock, mocks: {
     react: hooks.react,
     'react-native': { Image: 'Image', Modal: 'Modal', Text: 'Text', View: 'View', StyleSheet: { create: x => x } },
     '@expo/vector-icons': { Ionicons: 'Icon' },
-    '@react-native-async-storage/async-storage': fakeAsyncStorage(),
     '../../components/ui/PressFeedback': { default: 'Button' },
     './skipMascots': { SKIPPER_MASCOTS: { green: 'green', yellow: 'yellow', red: 'red' }, SKIPPER_BORDERS: { green: 'green', yellow: 'yellow', red: 'red' } },
     '../../contexts/AuthContext': { useAuth: () => ({ userId: 'user-1' }) },
     '../../contexts/ToastContext': { useToast: () => ({ showToast }) },
     '../../lib/supabase': { supabase: { auth: { getUser: async () => ({ data: { user: null } }) } } },
     '../../services/ai/claudeProvider': { claudeProvider: { getSquatInsight: async data => { calls.push(data); return { message: `update ${calls.length}`, color: 'yellow' }; } } },
-    '../../services/posture/s_updatesService': { sUpdatesService: {
-      getTodaySUpdates: async () => [], getRecentSUpdates: async () => [],
-      saveSUpdate: async (...args) => saved.push(args),
-    } },
+    '../../services/posture/s_updatesService': { sUpdatesService: updateService },
   }});
-  const mounted = hooks.mount(() => mod.default({ active: true, onUpdate() {}, onEnd() {}, sensorReadings: { type: 'Sensors', props: {} }, summary: { type: 'Summary', props: {} }, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
+  const mounted = hooks.mount(() => mod.default({ active: true, onUpdate() {}, onEnd() {}, updateHistory: historyHook('user-1', showToast), sensorReadings: { type: 'Sensors', props: {} }, summary: { type: 'Summary', props: {} }, cycles: [{ form: 'upright' }, { form: 'tilted_right' }] }));
   let tree = mounted.render(); await flush(); tree = mounted.render();
   const press = label => nodes(tree).find(n => n.props?.accessibilityLabel === label).props.onPress();
   press("s'update"); await flush(); tree = mounted.render();
@@ -124,4 +129,25 @@ test('saved update history filters squat and desk records by account and mode', 
   assert.deepEqual(fake.queries.map(q => eqs(q)), [
     { user_id: 'user-1', mode: 'squat' }, { user_id: 'user-1', mode: 'desk' }, { user_id: 'user-1', mode: 'squat' },
   ]);
+});
+
+test('tracking screen preloads squat history before the squat tab opens and keeps it across tab switches', async () => {
+  const hooks = miniReact(), calls = [];
+  const row = { user_id: 'user-1', text: 'previous squat update', color: 'green' };
+  const storage = fakeAsyncStorage();
+  const hook = loadTs('src/features/squat/useSquatUpdateHistory.ts', { mocks: {
+    react: hooks.react, '@react-native-async-storage/async-storage': storage,
+    '../../services/posture/s_updatesService': { sUpdatesService: {
+      getTodaySUpdates: async (user, mode) => { calls.push(['today', user, mode]); return [row]; },
+      getRecentSUpdates: async (user, _limit, mode) => { calls.push(['recent', user, mode]); return []; },
+    } },
+  }}).useSquatUpdateHistory;
+  const showToast = () => {}; let mode = 'desk', user = 'user-1';
+  const mounted = hooks.mount(() => ({ mode, data: hook(user, showToast) }));
+  mounted.render(); await flush(); let state = mounted.render();
+  assert.equal(state.mode, 'desk'); assert.equal(state.data.history[0].text, 'previous squat update');
+  mode = 'squat'; state = mounted.render(); assert.equal(state.data.history[0].text, 'previous squat update');
+  mode = 'desk'; mounted.render(); mode = 'squat'; mounted.render(); assert.equal(calls.length, 2);
+  user = 'user-2'; state = mounted.render(); assert.equal(state.data.history.length, 0);
+  mounted.unmount();
 });
