@@ -35,7 +35,7 @@ export default function SquatSessionSummary({ cycles, coachSummary }: { cycles: 
         <Text style={s.title}>session end summary</Text>
       </PressFeedback>
       <PressFeedback accessibilityRole="button" accessibilityLabel={expanded ? 'collapse session end summary' : 'expand session end summary'} onPress={() => setExpanded(!expanded)}>
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={colours.primary}/>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color="#000"/>
       </PressFeedback>
     </View>
     {expanded && <>
@@ -65,7 +65,7 @@ const s = StyleSheet.create({
   card: { padding: 16, borderRadius: 20, backgroundColor: 'white', gap: 12 },
   title: { fontFamily: 'Agrandir-GrandHeavy', fontSize: 18, color: '#1D014A', flexShrink: 1 },
   summaryHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  summaryToggle: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  summaryToggle: { flex: 1, justifyContent: 'center' },
   label: { fontFamily: 'Agrandir-Regular', fontSize: 13, lineHeight: 19, color: colours.textSecondary },
   category: { gap: 6 },
   coachRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },

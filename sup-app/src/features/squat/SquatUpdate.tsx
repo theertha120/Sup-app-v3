@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
   historySection: { alignSelf: 'stretch', marginTop: 24, marginBottom: 8, gap: 12 },
   historyHeading: { fontSize: 28, fontFamily: 'Agrandir-GrandHeavy', color: '#1D014A' },
   history: { backgroundColor: 'white', padding: 16, borderRadius: 20, gap: 12 },
-  historyToggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  historyToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   historyTitle: { color: '#1D014A', fontFamily: 'Agrandir-GrandHeavy', fontSize: 18 },
   historyItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   historyMascot: { width: 70, height: 70 },
