@@ -131,6 +131,18 @@ test('locally acknowledged active sessions are still closed after an app kill',a
  assert.equal(JSON.parse(s.storage.store.get(key)).entries[0].dirty,false);
  const reopened=outbox(s.storage);await reopened.create().flush();assert.equal(reopened.calls[0][1].completed,true);
 });
+test('only an unfinished session from a previous process reports an interruption',async()=>{
+ const s=outbox();let notices=0;
+ const box=s.createSquatOutbox('user-1',undefined,()=>notices++);
+ await box.enqueue(session);await box.flush();
+ assert.equal(notices,0,'saving a live session is not an interruption');
+ const reopened=outbox(s.storage);
+ await reopened.createSquatOutbox('user-1',undefined,()=>notices++).flush();
+ assert.equal(notices,1);
+ assert.equal(reopened.calls[0][1].completed,true);
+ await outbox(s.storage).createSquatOutbox('user-1',undefined,()=>notices++).flush();
+ assert.equal(notices,1,'an already recovered session is not reported twice');
+});
 test('XP is synced only once a finished session and its day are saved',async()=>{
  const s=outbox();const done=[];
  const box=s.createSquatOutbox('user-1',sess=>done.push([sess.userId,sess.date,s.calls.length]));

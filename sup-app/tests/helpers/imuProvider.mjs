@@ -10,10 +10,11 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
   const clock = fakeClock(new Date(2026, 10, 13, 9, 0).getTime());
   const { react, mount } = miniReact();
   const calls = { start: [], end: [], snapshot: [], rebuild: [], xp: [], alerts: [], dismissed: [], cancelReconnect: [], confirmReconnect: [],
-    tracking: [], watchdog: [], orphaned: [],
+    tracking: [], watchdog: [], orphaned: [], toasts: [],
     strollStart: [], strollSnapshot: [], strollEnd: [], strollRebuild: [], squatSave: [], squatRebuild: [] };
   let strollSeq = 0;
   let sessionSeq = 0;
+  const showToast = (message, tone) => calls.toasts.push({ message, tone });
   const ble = { callbacks: null };
   const bleService = {
     setCallbacks: (...cbs) => { ble.callbacks = cbs; },
@@ -49,6 +50,7 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
       'react-native-ble-plx': {},
       '../services/BLEService': { bleService },
       './AuthContext': { useAuth: () => ({ userId }) },
+      './ToastContext': { useToast: () => ({ showToast }) },
       '../services/posture/postureSyncService': postureSync,
       '../services/posture/strollSyncService': strollSync,
       './squatSyncService': {

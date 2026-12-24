@@ -19,7 +19,7 @@ const STORAGE_KEY = 'sup_squat_baseline_v2';
 
 export function useSquatTracking(active: boolean, userId: string | null = null) {
   const { replay, record: recordReplay, interrupt: interruptReplay } = useSquatReplay(active, userId);
-  const { onReading: syncReading, interrupt: interruptSync, syncError } = useSquatSessionSync(active, userId);
+  const { onReading: syncReading, interrupt: interruptSync, syncError, interrupted, clearInterrupted } = useSquatSessionSync(active, userId);
   const sessionKey = `sup_squat_last_session_v1:${userId ?? 'guest'}`;
   const [baseline, setBaseline] = useState<SquatBaseline | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -49,7 +49,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
       .then(() => { if (alive.current && refs.current.sessionKey === key) setSessionError(null); })
       .catch(() => { if (alive.current && refs.current.sessionKey === key) setSessionError('could not save your squat summary on your phone.'); });
   }, [sessionKey]);
-  const { summary: coachSummary, recordCycles, recordUpdate, restoreSummary } = useSquatCoachSummary(active, userId, persistCoachSummary);
+  const { summary: coachSummary, recordCycles, recordUpdate, restoreSummary, recoverSummary } = useSquatCoachSummary(active, userId, persistCoachSummary);
 
   useEffect(() => {
     alive.current = true;
@@ -79,12 +79,12 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
       if (typeof saved.coachSummary?.message === 'string' && saved.coachSummary.message.trim()
         && ['green', 'yellow', 'red'].includes(saved.coachSummary.color)) {
         restoreSummary({ message: saved.coachSummary.message, color: saved.coachSummary.color });
-      }
+      } else if (userId) recoverSummary(saved.cycles, userId);
     }).catch(() => {
       if (!cancelled) setSessionError('could not load your last squat session.');
     });
     return () => { cancelled = true; };
-  }, [sessionKey, restoreSummary]);
+  }, [sessionKey, userId, restoreSummary, recoverSummary]);
   const cancelCapture = useCallback(() => {
     capture.current = null; setCapturing(false); setCountdown(0); setError(null);
   }, []);
@@ -225,7 +225,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
-  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,
+  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,interrupted,clearInterrupted,coachSummary,recordUpdate,replay,
     captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh]);
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,interrupted,clearInterrupted,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh]);
 }

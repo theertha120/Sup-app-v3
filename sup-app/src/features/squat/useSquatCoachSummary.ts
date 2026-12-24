@@ -14,6 +14,7 @@ export function useSquatCoachSummary(active: boolean, userId: string | null, onC
   const session = useRef<{ owner: string | null; cycles: SquatCycle[]; updates: string[] } | null>(null);
   const revision = useRef(0);
   const completedCallback = useRef(onCompleted); completedCallback.current = onCompleted;
+  const ownerRef = useRef(userId); ownerRef.current = userId;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; revision.current++; }; }, []);
   useEffect(() => {
@@ -49,5 +50,21 @@ export function useSquatCoachSummary(active: boolean, userId: string | null, onC
   const restoreSummary = useCallback((result: { message: string; color: InsightColor }) => {
     if (!session.current) setSummary({ status: 'ready', ...result });
   }, []);
-  return { summary, recordCycles, recordUpdate, restoreSummary };
+  const recoverSummary = useCallback((cycles: SquatCycle[], owner: string) => {
+    if (session.current || !cycles.length) return;
+    const current = ++revision.current;
+    const formCounts: Record<string, number> = {};
+    for (const cycle of cycles) formCounts[cycle.form] = (formCounts[cycle.form] ?? 0) + 1;
+    setSummary({ status: 'loading' });
+    void claudeProvider.getSquatSummary({ formCounts, previousUpdates: [], dailySummary: null })
+      .then(result => {
+        if (mounted.current && revision.current === current && !session.current && ownerRef.current === owner) {
+          setSummary({ status: 'ready', ...result });
+          completedCallback.current(cycles, result);
+        }
+      }).catch(() => {
+        if (mounted.current && revision.current === current && ownerRef.current === owner) setSummary({ status: 'error' });
+      });
+  }, []);
+  return { summary, recordCycles, recordUpdate, restoreSummary, recoverSummary };
 }

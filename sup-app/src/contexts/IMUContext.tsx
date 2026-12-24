@@ -48,6 +48,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Device } from "react-native-ble-plx";
 import { bleService, SensorSlot, SensorState } from "../services/BLEService";
 import { useAuth } from "./AuthContext";
+import { useToast } from "./ToastContext";
 import * as postureSync from "../services/posture/postureSyncService";
 import * as strollSync from "../services/posture/strollSyncService";
 import { syncDayXp } from "../services/xp/xpService";
@@ -137,7 +138,7 @@ const SESSION_PERSIST_MS = 5_000;
 const STALL_END_MS      = 75_000;
 const STALL_CHECK_MS    = 5_000;
 const SESSION_STOPPED_TITLE = "your s'ession has ended";
-const SESSION_STOPPED_BODY  = "your s'pots stopped sending data, so we saved your s'ession up to that point. open s'up to start tracking again.";
+const SESSION_STOPPED_BODY  = "tracking may have stopped or your s'pots may have disconnected. open s'up to recover your s'ession.";
 
 // How long posture must stay out of the alerted state before the s'train
 // notification is cleared — ignores ~10Hz classification flicker at a boundary.
@@ -351,6 +352,7 @@ export interface InterventionAlert {
 
 export interface IMUContextValue {
   squat: ReturnType<typeof useSquatTracking>;
+  recoveredDeskSession: { userId: string; startedAt: number; savedAt: number; cpl: number; stateTotals: postureSync.StateTotals } | null;
   topSensor: IMUSensorData;
   bottomSensor: IMUSensorData;
   posture: PostureResult | null;
@@ -496,6 +498,7 @@ interface EMAState {
 const IMUContext = createContext<IMUContextValue | null>(null);
 
 export function IMUProvider({ children }: { children: React.ReactNode }) {
+  const { showToast } = useToast();
   const { userId } = useAuth();
   const [topData,    setTopData]    = useState<IMUSensorData>(defaultSensorData);
   const [bottomData, setBottomData] = useState<IMUSensorData>(defaultSensorData);
@@ -654,10 +657,17 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const squat = useSquatTracking(activeMode === "squat", userId);
   const { onPacket: onSquatPacket, interrupt: interruptSquat, background: backgroundSquat, refresh: refreshSquat } = squat;
   const squatStartedAtRef = useRef<number | null>(null);
+  const squatWatchdogArmAtRef = useRef(0);
+  const lastSquatPacketAtRef = useRef<number | null>(null);
   // Mirror for the packet handler, whose closure is captured once at mount.
   const activeModeRef = useRef<TrackingMode | null>(null);
   // `resume`: carry on a s'troll a previous app process was recording.
   const applyMode = useCallback((mode: TrackingMode | null, resume?: ActiveStrollRecord) => {
+    if (activeModeRef.current === 'squat' && mode !== 'squat') {
+      disarmSessionWatchdog();
+      squatWatchdogArmAtRef.current = 0;
+      lastSquatPacketAtRef.current = null;
+    }
     if (mode === 'squat' && activeModeRef.current !== 'squat') squatStartedAtRef.current = Date.now();
     else if (mode !== 'squat') squatStartedAtRef.current = null;
     if (mode === "walk" && activeModeRef.current !== "walk") {
@@ -693,6 +703,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const [sessionStartTimeMs,   setSessionStartTimeMs]   = useState<number | null>(null);
   // State mirror of sessionEndedRef — drives the Android foreground service
   const [sessionEnded,         setSessionEnded]         = useState(false);
+  const [recoveredDeskSession, setRecoveredDeskSession] = useState<IMUContextValue['recoveredDeskSession']>(null);
   const [shouldNudge,          setShouldNudge]          = useState(false);
   const [activeIntervention,   setActiveIntervention]   = useState<InterventionAlert | null>(null);
   const [neckAlignmentPercent, setNeckAlignmentPercent] = useState<number | null>(null);
@@ -711,6 +722,23 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     buttons: BrandAlertButton[];
     dismissable?: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    if (!squat.interrupted) return;
+    let shown = false;
+    let clearTimer: ReturnType<typeof setTimeout> | undefined;
+    const show = () => {
+      if (shown || AppState.currentState !== 'active') return;
+      shown = true;
+      if (activeModeRef.current === null) disarmSessionWatchdog();
+      showToast("s'quat was interrupted. your session is being recovered.", 'info');
+      // Leave the flag visible briefly so the s'quat tab can show the summary.
+      clearTimer = setTimeout(squat.clearInterrupted, 3000);
+    };
+    show();
+    const sub = AppState.addEventListener('change', show);
+    return () => { sub.remove(); if (clearTimer) clearTimeout(clearTimer); };
+  }, [squat.interrupted, squat.clearInterrupted, showToast]);
 
   // ── Refs ──────────────────────────────────────────────────────────────────
 
@@ -896,6 +924,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const closeOrphanedRecord = useCallback((rec: Partial<ActiveSessionRecord>) => {
     const sessionId = rec.sessionId;
     if (!sessionId) return;
+    if (rec.userId && typeof rec.startedAt === 'number' && typeof rec.savedAt === 'number') {
+      setRecoveredDeskSession({ userId: rec.userId, startedAt: rec.startedAt, savedAt: rec.savedAt,
+        cpl: rec.cpl ?? 0, stateTotals: rec.stateTotals ?? {} });
+    }
     sentryBreadcrumb("closing session orphaned by app termination", { sessionId });
     (async () => {
       const closed = await postureSync.closeOrphanedSession(sessionId);
@@ -1000,7 +1032,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         const raw = await AsyncStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
         const rec: Partial<ActiveSessionRecord> | null = raw ? JSON.parse(raw) : null;
         if (rec?.sessionId) {
-          if (isResumable(rec)) {
+          if (isResumable(rec) && !appActiveRef.current) {
             // Resumed by the first packet if the s'pots are back in time;
             // past that point the user has been told it ended, so close it.
             resumableRef.current = rec;
@@ -1014,7 +1046,9 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
               if (sessionStartTimeRef.current === null && activeModeRef.current === "desk") applyMode(null);
             }, Math.max(0, rec.watchdogFiresAt - Date.now()));
           } else {
+            disarmSessionWatchdog();
             closeOrphanedRecord(rec);
+            if (appActiveRef.current) showToast("s'it was interrupted. your session is being recovered.", 'info');
           }
         }
       } catch (e) {
@@ -1059,7 +1093,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
       bootReadyRef.current = true;
     })();
-  }, [resetPostureStability, closeOrphanedRecord, applyMode]);
+  }, [resetPostureStability, closeOrphanedRecord, applyMode, showToast]);
 
   // ── SHS + CPL accumulation — ticks every second ───────────────────────────
   //
@@ -1305,6 +1339,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         if (!parsed) return;
         const squatReading = onSquatPacket(slot, parsed, appActiveRef.current);
         if (squatReading && activeModeRef.current === 'squat') {
+          const now = Date.now();
+          lastSquatPacketAtRef.current = now;
+          if (now - squatWatchdogArmAtRef.current >= WATCHDOG_REARM_MS) {
+            squatWatchdogArmAtRef.current = now;
+            armSessionWatchdog(WATCHDOG_S, SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
+          }
           liveStatusRef.current?.({ mode: 'squat', state: squatReading.form,
             squatReps: squatReading.cycles.length, sessionStartTimeMs: squatStartedAtRef.current });
         }
@@ -1560,6 +1600,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           // Save from the BLE callback immediately, even if React has not
           // rendered the disconnected state or shown the reconnect prompt yet.
           interruptSquat();
+          if (activeModeRef.current === 'squat') lastSquatPacketAtRef.current = null;
           if (activeModeRef.current === "walk" && !strollDisconnectedRef.current) {
             snapshotStroll();
             strollDisconnectedRef.current = true;
@@ -1614,6 +1655,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
             strollDisconnectedRef.current = true;
           }
           const label = slot === "top" ? "top" : "bottom";
+          if (isSquat) { disarmSessionWatchdog(); squatWatchdogArmAtRef.current = 0; }
           const title = `${label} s'pot disconnected`;
           const message = `tracking is paused. reconnect the s'pot to carry on, or end your ${modeName}.`;
           sendBackgroundAlert(`${NOTIF_DISCONNECT}-${slot}`, title, message);
@@ -1656,7 +1698,13 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
             {
               text: "end s'ession",
               style: "destructive",
-              onPress: () => { bleService.cancelReconnect(slot); endCurrentSession(); },
+              onPress: () => {
+                const startedAt = sessionStartTimeRef.current, uid = userIdRef.current;
+                if (uid && startedAt !== null) setRecoveredDeskSession({ userId: uid, startedAt,
+                  savedAt: disconnectedAtRef.current ?? Date.now(), cpl: cplRef.current,
+                  stateTotals: { ...sessionStateTotalsRef.current } });
+                bleService.cancelReconnect(slot); endCurrentSession();
+              },
             },
             {
               text: "reconnect s'pot",
@@ -2017,6 +2065,18 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
   // ── Safety net: tracking that stopped without the user ending it ──────────
 
+  useEffect(() => {
+    const id = setInterval(() => {
+      const last = lastSquatPacketAtRef.current;
+      if (activeModeRef.current !== 'squat' || last === null || Date.now() - last < STALL_END_MS) return;
+      applyMode(null);
+      sendBackgroundAlert('session-stopped', SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
+      if (appActiveRef.current) setBrandAlert({ title: SESSION_STOPPED_TITLE, message: SESSION_STOPPED_BODY,
+        buttons: [{ text: 'ok' }] });
+    }, STALL_CHECK_MS);
+    return () => clearInterval(id);
+  }, [applyMode]);
+
   // The app is alive but no data has arrived from the s'pots for a while,
   // with no disconnect event (e.g. a s'pot froze). End and save the session
   // rather than leave it silently open, and tell the user.
@@ -2069,6 +2129,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const startMode = useCallback((mode: TrackingMode) => {
     if (mode === activeModeRef.current) return;
     if (mode === "squat" && (!squat.baseline || !squat.available)) return;
+    setRecoveredDeskSession(null);
     if (mode === "walk" || mode === "squat") {
       // Switching from s'it: end and save the seated session first.
       if (sessionStartTimeRef.current !== null) endSessionKeepConnected();
@@ -2238,6 +2299,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   // this context on every render of the provider.
   const value = useMemo<IMUContextValue>(() => ({
     squat,
+    recoveredDeskSession,
     topSensor: topData,
     bottomSensor: bottomData,
     posture,
@@ -2256,7 +2318,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     registerStatsTick,
     registerLiveStatus,
   }), [
-    squat, topData, bottomData, posture, bothConnected, sensorsReady,
+    squat, recoveredDeskSession, topData, bottomData, posture, bothConnected, sensorsReady,
     discoveredDevices, isScanning, scan, connect, disconnect, disconnectAll,
     endSessionKeepConnected, startNewSession,
     activeMode, startMode, endMode, deskNeutral,

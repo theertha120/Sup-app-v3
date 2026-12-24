@@ -5,6 +5,7 @@ import PressFeedback from "@/src/components/ui/PressFeedback";
 import TutorialActions from "@/src/components/onboarding/TutorialActions";
 import { REPLAY_STATE_COLORS as STATE_COLORS } from "../../src/components/desk/replayPresentation";
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   View, Text, StyleSheet, ScrollView,
   Platform, Modal, Dimensions, Image,
@@ -449,7 +450,7 @@ export default function DeskScreen() {
     sessionStartTimeMs,
     endSessionKeepConnected, startNewSession,
     activeMode, startMode, endMode,
-    walkBaseline, squat,
+    walkBaseline, squat, recoveredDeskSession,
   } = useIMUContext();
   const sessionActive = sessionStartTimeMs !== null;
 
@@ -458,6 +459,9 @@ export default function DeskScreen() {
   // The desk tutorial steps point at desk-only UI, so keep the desk tab showing during them.
   const inDeskTutorial =
     tutorialStep === "modes-tip" || tutorialStep === "figure-tip" || tutorialStep === "supdate-tip" || tutorialStep === "end-session-tip";
+  useEffect(() => {
+    if (squat.interrupted && !inDeskTutorial && !activeMode) setMode('squat');
+  }, [squat.interrupted, inDeskTutorial, activeMode]);
   useEffect(() => {
     if (inDeskTutorial) setMode("desk");
   }, [inDeskTutorial]);
@@ -764,6 +768,49 @@ export default function DeskScreen() {
     })();
     return () => { cancelled = true; };
   }, [currentUserId]);
+
+  // A terminated process cannot run the normal End button handler. Restore
+  // its last saved timeline and generate the same summary after relaunch.
+  useEffect(() => {
+    const recovered = recoveredDeskSession;
+    if (!recovered || !currentUserId || recovered.userId !== currentUserId) return;
+    let cancelled = false;
+    const summaryId = ++summaryIdRef.current;
+    (async () => {
+      let timeline: PostureSegment[] = [];
+      try {
+        const raw = await AsyncStorage.getItem('sup_posture_session_live_v1');
+        const live = raw ? JSON.parse(raw) : null;
+        if (live?.sessionStartMs === recovered.startedAt && Array.isArray(live.timeline)) {
+          timeline = live.timeline.filter((segment: PostureSegment) =>
+            typeof segment.startMs === 'number' && typeof segment.endMs === 'number'
+            && typeof segment.state === 'string' && segment.startMs < recovered.savedAt)
+            .map((segment: PostureSegment) => ({ ...segment, endMs: Math.min(segment.endMs, recovered.savedAt) }));
+        }
+      } catch { /* A missing timeline must not prevent recovering the session. */ }
+      if (cancelled || summaryId !== summaryIdRef.current) return;
+      const highlights = computeSessionHighlights(timeline);
+      const total = Object.values(recovered.stateTotals).reduce((sum, ms) => sum + (ms ?? 0), 0);
+      const replay = { startMs: recovered.startedAt, endMs: recovered.savedAt,
+        score: sessionXp({ sit: total }), timeline };
+      storedSummaryRef.current = { version: 1, ...replay, highlights, comparison: null, message: null, color: 'yellow' };
+      saveLastSessionSummary(currentUserId, storedSummaryRef.current);
+      setSummaryReplay(replay); setSummaryHighlights(highlights); setSummaryComparison(null);
+      setSummaryMessage(null); setSummaryColor('yellow'); setIsLoadingSummary(true);
+      let message = SUMMARY_FALLBACK_MESSAGE;
+      let color: 'green' | 'yellow' | 'red' = 'yellow';
+      try {
+        const result = await aiProvider.getSessionSummary({ sessionDurationMs: total, cpl: recovered.cpl,
+          sessionStats: recovered.stateTotals, previousUpdates: [], comparison: null, highlights });
+        message = result.message; color = result.color;
+      } catch { /* The local summary remains useful if the coach is offline. */ }
+      if (cancelled || summaryId !== summaryIdRef.current || !storedSummaryRef.current) return;
+      setSummaryMessage(message); setSummaryColor(color); setIsLoadingSummary(false);
+      storedSummaryRef.current = { ...storedSummaryRef.current, message, color };
+      saveLastSessionSummary(currentUserId, storedSummaryRef.current);
+    })();
+    return () => { cancelled = true; };
+  }, [currentUserId, recoveredDeskSession]);
 
   if (!fontsLoaded) return null;
 
