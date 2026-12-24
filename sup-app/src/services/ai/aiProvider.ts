@@ -10,6 +10,12 @@ export interface SessionInsightData {
   dailySummary: string | null;     // today's goal from daily-ai-summary table
 }
 
+export interface SquatInsightData {
+  formCounts: Partial<Record<string, number>>;
+  previousUpdates: string[];
+  dailySummary: string | null;
+}
+
 export type InsightColor = "green" | "yellow" | "red";
 
 export interface SessionInsightResult {
@@ -60,6 +66,8 @@ export interface StrollSummaryData {
 
 export interface AIProvider {
   getSessionInsight(data: SessionInsightData): Promise<SessionInsightResult>;
+  getSquatInsight(data: SquatInsightData): Promise<SessionInsightResult>;
+  getSquatSummary(data: SquatInsightData): Promise<SessionSummaryResult>;
   getSessionSummary(data: SessionSummaryData): Promise<SessionSummaryResult>;
   getStrollInsight(data: StrollInsightData): Promise<SessionInsightResult>;
   getStrollSummary(data: StrollSummaryData): Promise<SessionSummaryResult>;

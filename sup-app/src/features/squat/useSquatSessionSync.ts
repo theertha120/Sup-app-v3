@@ -14,9 +14,10 @@ interface RunningSession {
 }
 
 export function useSquatSessionSync(active: boolean, userId: string | null) {
+  const [interrupted, setInterrupted] = useState(false);
   // A finished s'quat's time counts towards that day's XP once its day row is saved.
   const outbox = useMemo(() => userId
-    ? createSquatOutbox(userId, (session) => { void syncDayXp(session.userId, session.date); })
+    ? createSquatOutbox(userId, (session) => { void syncDayXp(session.userId, session.date); }, () => setInterrupted(true))
     : null, [userId]);
   const running = useRef<RunningSession | null>(null);
   const currentOutbox = useRef(outbox); currentOutbox.current = outbox;
@@ -74,7 +75,7 @@ export function useSquatSessionSync(active: boolean, userId: string | null) {
     const session = running.current;
     if (!session) return;
     const previous = session.lastPacketAt;
-    // Only paired, foreground packets contribute time; gaps are not exercise.
+    // Only continuous paired packets contribute time, including in the background.
     if (previous !== null && now >= previous && now - previous <= 1000) {
       session.snapshot.totalDurationMs += now - previous;
     }
@@ -97,5 +98,6 @@ export function useSquatSessionSync(active: boolean, userId: string | null) {
     session.lastPacketAt = null;
     save(session, true);
   }, [save]);
-  return { onReading, interrupt, syncError };
+  const clearInterrupted = useCallback(() => setInterrupted(false), []);
+  return { onReading, interrupt, syncError, interrupted, clearInterrupted };
 }

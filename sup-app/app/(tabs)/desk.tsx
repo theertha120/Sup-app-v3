@@ -1,7 +1,11 @@
 import SquatModeView from "../../src/features/squat/SquatModeView";
+import { useSquatUpdateHistory } from "../../src/features/squat/useSquatUpdateHistory";
+import { useAuth } from "../../src/contexts/AuthContext";
 import PressFeedback from "@/src/components/ui/PressFeedback";
 import TutorialActions from "@/src/components/onboarding/TutorialActions";
+import { REPLAY_STATE_COLORS as STATE_COLORS } from "../../src/components/desk/replayPresentation";
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   View, Text, StyleSheet, ScrollView,
   Platform, Modal, Dimensions, Image,
@@ -31,7 +35,6 @@ import { useToast } from "../../src/contexts/ToastContext";
 import { useTutorial } from "../../src/contexts/TutorialContext";
 import { InfoButton, InfoModal, InfoModalEntry } from "../../src/components/ui/InfoModal";
 import { SKIPPER_DISCLAIMER } from "../../src/services/ai/aiProvider";
-import { sUpdatesService } from "../../src/services/posture/s_updatesService";
 // [s'up s'core — RETIRED] import { computeSupScore, fetchPreviousSession } from "../../src/services/posture/postureSyncService";
 import { fetchPreviousSession } from "../../src/services/posture/postureSyncService";
 import { sessionXp } from "../../src/services/xp/xpRules";
@@ -53,16 +56,6 @@ function formatClockTime(ms: number): string {
 }
 
 // ── Posture colour system ─────────────────────────────────────────────────────
-
-const STATE_COLORS: Record<DeskPostureState, string> = {
-  upright:      "#4CAF50",
-  transition:   "#8BC34A",
-  forward_lean: "#CDDC39",
-  slouched:     "#FF9800",
-  severe:       "#F44336",
-  tilted_left:  "#FF9800",
-  tilted_right: "#FF9800",
-};
 
 const STATE_BG_COLORS: Record<DeskPostureState, string> = {
   upright:      "#E8F5E9",
@@ -590,11 +583,14 @@ export default function DeskScreen() {
   });
 
   const { showToast } = useToast();
+  const { userId } = useAuth();
+  const squatUpdateHistory = useSquatUpdateHistory(userId, showToast);
   const { tutorialStep, setTutorialStep } = useTutorial();
-  // Each mode has its own 2-hour s'update cooldown, so a s'it s'update doesn't block one on a walk.
-  const [lastUpdateClickAt, setLastUpdateClickAt] = useState<Partial<Record<"desk" | "walk", number>>>({});
-  // Which mode the open s'update pop-up is for (s'troll ones also feed the end-of-s'troll summary).
-  const updateModeRef = useRef<"desk" | "walk">("desk");
+  const deskUpdates = useSquatUpdateHistory(userId, showToast, "desk");
+  const updatePending = useRef(false);
+  const updateOwner = useRef(userId); updateOwner.current = userId;
+  const walkUpdates = useSquatUpdateHistory(userId, showToast, "walk");
+
 
   // ── Use the global context — NOT a local hook ──────────────────────────────
   const {
@@ -606,7 +602,8 @@ export default function DeskScreen() {
     sessionStartTimeMs,
     endSessionKeepConnected, startNewSession,
     activeMode, startMode, endMode,
-    walkBaseline, squat, walkSession, walkPosture,
+    walkBaseline, squat, recoveredDeskSession, walkSession, walkPosture,
+
   } = useIMUContext();
   const stroll = useStrollSummary();
   const sessionActive = sessionStartTimeMs !== null;
@@ -616,6 +613,9 @@ export default function DeskScreen() {
   // The desk tutorial steps point at desk-only UI, so keep the desk tab showing during them.
   const inDeskTutorial =
     tutorialStep === "modes-tip" || tutorialStep === "figure-tip" || tutorialStep === "supdate-tip" || tutorialStep === "end-session-tip";
+  useEffect(() => {
+    if (squat.interrupted && !inDeskTutorial && !activeMode) setMode('squat');
+  }, [squat.interrupted, inDeskTutorial, activeMode]);
   useEffect(() => {
     if (inDeskTutorial) setMode("desk");
   }, [inDeskTutorial]);
@@ -630,7 +630,8 @@ export default function DeskScreen() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [updateColor, setUpdateColor] = useState<"green" | "yellow" | "red">("yellow");
   const [isLoadingUpdate, setIsLoadingUpdate] = useState(false);
-  const [updateHistory, setUpdateHistory] = useState<{ text: string; color: "green" | "yellow" | "red"; time: Date }[]>([]);
+  const updateHistory = deskUpdates.history.map(item => ({ text: item.text, color: item.color, time: new Date(item.created_at ?? Date.now()) }));
+  const walkUpdateHistory = walkUpdates.history.map(item => ({ text: item.text, color: item.color, time: new Date(item.created_at ?? Date.now()) }));
   const [summaryMessage, setSummaryMessage] = useState<string | null>(null);
   const [summaryColor, setSummaryColor] = useState<"green" | "yellow" | "red">("yellow");
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
@@ -655,7 +656,7 @@ export default function DeskScreen() {
   // Collapse state for the two "recent history" cards — collapsed until the user expands them.
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const currentUserId = userId;
   useEffect(() => { currentUserIdRef.current = currentUserId; }, [currentUserId]);
   useEffect(() => { sessionActiveRef.current = sessionActive; }, [sessionActive]);
 
@@ -672,54 +673,9 @@ export default function DeskScreen() {
   // in the background" bug.
   const displayPosture = posture;
 
-  // Load today's s'updates from Supabase on mount
-  useEffect(() => {
-    const loadUpdates = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          setCurrentUserId(user.id);
-          // Load today's s'updates for display
-          const todaySUpdates = await sUpdatesService.getTodaySUpdates(user.id);
-          if (todaySUpdates && todaySUpdates.length > 0) {
-            const converted = todaySUpdates.map(su => ({
-              text: su.text,
-              color: su.color as "green" | "yellow" | "red",
-              time: new Date(su.created_at || new Date()),
-            }));
-            setUpdateHistory(converted);
-          }
-        }
-      } catch (error) {
-        console.error("[desk] Failed to load s'updates:", error);
-      }
-    };
-    loadUpdates();
-  }, []);
+  // Closing the modal does not create a history entry or cancel a request.
+  const handleCloseUpdateModal = () => setShowUpdateModal(false);
 
-  const handleCloseUpdateModal = async () => {
-    const newUpdate = { text: updateMessage ?? "no message recorded", color: updateColor, time: new Date() };
-    setUpdateHistory(prev => [newUpdate, ...prev]);
-    if (updateModeRef.current === "walk" && updateMessage) stroll.addUpdate(updateMessage);
-
-    // Save s'update to Supabase
-    if (currentUserId) {
-      try {
-        await sUpdatesService.saveSUpdate(
-          currentUserId,
-          newUpdate.text,
-          newUpdate.color
-        );
-      } catch (error) {
-        console.error("[s'update] Failed to save to Supabase:", error);
-        // Still close the modal even if save fails
-      }
-    }
-
-    setShowUpdateModal(false);
-    setUpdateMessage(null);
-    setUpdateColor("yellow");
-  };
 
   // use the throttled posture for the figure/label to avoid flicker
   const currentState   = (displayPosture?.state ?? posture?.state ?? "upright") as DeskPostureState;
@@ -729,7 +685,8 @@ export default function DeskScreen() {
   // Text under the s'it figure.
   const figureDescription =
     isTracking ? currentDesc
-    : activeMode && activeMode !== "desk" ? "another mode is running. tap 'switch to s'it' to track your sitting instead."
+    : bothConnected && !isNeutralCalibrated ? "tap 'calibration needed' above to calibrate s'it."
+    : bothConnected && activeMode && activeMode !== "desk" ? "another mode is running. tap 'switch to s'it' to track your sitting instead."
     : bothConnected && isNeutralCalibrated
       ? (activeMode === "desk" ? "starting your s'ession…" : "tap 'start s'it' to start tracking your sitting posture.")
     : bothConnected ? "tap 'calibration needed' above to calibrate s'it."
@@ -755,17 +712,20 @@ export default function DeskScreen() {
     : "rgba(163, 218, 225, 1)";
 
   const handleOpenUpdateModal = useCallback(async () => {
-    const updateMode = activeMode === "walk" ? "walk" : "desk";
-    const lastClick = lastUpdateClickAt[updateMode];
-    if (lastClick !== undefined) {
-      const nextAvailableAt = lastClick + UPDATE_COOLDOWN_MS;
+    const updateMode: "walk" | "desk" = activeMode === "walk" ? "walk" : "desk";
+    const selectedUpdates = updateMode === "walk" ? walkUpdates : deskUpdates;
+    if (updatePending.current || !selectedUpdates.historyLoaded) return;
+    if (!userId) { showToast("sign in to use s'update.", "error"); return; }
+    {
+      const nextAvailableAt = selectedUpdates.lastRequest.current + UPDATE_COOLDOWN_MS;
+
       if (Date.now() < nextAvailableAt) {
         showToast(`you can s'update again at ${formatClockTime(nextAvailableAt)}`, "error");
         return;
       }
     }
-    setLastUpdateClickAt((prev) => ({ ...prev, [updateMode]: Date.now() }));
-    updateModeRef.current = updateMode;
+    updatePending.current = true;
+
 
     setUpdateMessage(null);
     setIsLoadingUpdate(true);
@@ -822,16 +782,28 @@ export default function DeskScreen() {
             previousUpdates: updateHistory.map(h => h.text),
             dailySummary,
           });
+      if (updateOwner.current !== userId) return;
+
       setUpdateMessage(result.message);
       setUpdateColor(result.color);
+      if (result.message) {
+        const now = Date.now();
+        selectedUpdates.recordAttempt(userId, now);
+        const entry = { user_id: userId, text: result.message, color: result.color, mode: updateMode, created_at: new Date(now).toISOString() } as const;
+        selectedUpdates.addUpdate(entry);
+        if (updateMode === "walk") stroll.addUpdate(result.message);
+        void selectedUpdates.saveUpdate(entry).catch(() => showToast("s'update save pending — we'll retry automatically.", "error"));
+      }
     } catch {
       setUpdateMessage("couldn't reach s'kipper right now, try again in a moment!");
       setUpdateColor("yellow");
     } finally {
+      updatePending.current = false;
       setIsLoadingUpdate(false);
     }
-  }, [sessionDurationMs, currentState, timeInCurrentStateMs, cpl, sessionStats, updateHistory, lastUpdateClickAt, showToast,
-      activeMode, walkSession, walkPosture, stroll]);
+  }, [sessionDurationMs, currentState, timeInCurrentStateMs, cpl, sessionStats, updateHistory,
+      deskUpdates, walkUpdates, userId, showToast, activeMode, walkSession, walkPosture, stroll]);
+
 
   const handleEndSession = useCallback(async () => {
     if (!topSensor.state.connected && !bottomSensor.state.connected) return;
@@ -981,6 +953,49 @@ export default function DeskScreen() {
     return () => { cancelled = true; };
   }, [currentUserId]);
 
+  // A terminated process cannot run the normal End button handler. Restore
+  // its last saved timeline and generate the same summary after relaunch.
+  useEffect(() => {
+    const recovered = recoveredDeskSession;
+    if (!recovered || !currentUserId || recovered.userId !== currentUserId) return;
+    let cancelled = false;
+    const summaryId = ++summaryIdRef.current;
+    (async () => {
+      let timeline: PostureSegment[] = [];
+      try {
+        const raw = await AsyncStorage.getItem('sup_posture_session_live_v1');
+        const live = raw ? JSON.parse(raw) : null;
+        if (live?.sessionStartMs === recovered.startedAt && Array.isArray(live.timeline)) {
+          timeline = live.timeline.filter((segment: PostureSegment) =>
+            typeof segment.startMs === 'number' && typeof segment.endMs === 'number'
+            && typeof segment.state === 'string' && segment.startMs < recovered.savedAt)
+            .map((segment: PostureSegment) => ({ ...segment, endMs: Math.min(segment.endMs, recovered.savedAt) }));
+        }
+      } catch { /* A missing timeline must not prevent recovering the session. */ }
+      if (cancelled || summaryId !== summaryIdRef.current) return;
+      const highlights = computeSessionHighlights(timeline);
+      const total = Object.values(recovered.stateTotals).reduce((sum, ms) => sum + (ms ?? 0), 0);
+      const replay = { startMs: recovered.startedAt, endMs: recovered.savedAt,
+        score: sessionXp({ sit: total }), timeline };
+      storedSummaryRef.current = { version: 1, ...replay, highlights, comparison: null, message: null, color: 'yellow' };
+      saveLastSessionSummary(currentUserId, storedSummaryRef.current);
+      setSummaryReplay(replay); setSummaryHighlights(highlights); setSummaryComparison(null);
+      setSummaryMessage(null); setSummaryColor('yellow'); setIsLoadingSummary(true);
+      let message = SUMMARY_FALLBACK_MESSAGE;
+      let color: 'green' | 'yellow' | 'red' = 'yellow';
+      try {
+        const result = await aiProvider.getSessionSummary({ sessionDurationMs: total, cpl: recovered.cpl,
+          sessionStats: recovered.stateTotals, previousUpdates: [], comparison: null, highlights });
+        message = result.message; color = result.color;
+      } catch { /* The local summary remains useful if the coach is offline. */ }
+      if (cancelled || summaryId !== summaryIdRef.current || !storedSummaryRef.current) return;
+      setSummaryMessage(message); setSummaryColor(color); setIsLoadingSummary(false);
+      storedSummaryRef.current = { ...storedSummaryRef.current, message, color };
+      saveLastSessionSummary(currentUserId, storedSummaryRef.current);
+    })();
+    return () => { cancelled = true; };
+  }, [currentUserId, recoveredDeskSession]);
+
   if (!fontsLoaded) return null;
 
   return (
@@ -1093,7 +1108,7 @@ export default function DeskScreen() {
             <SensorReadings />
 
             {/* Recent history: s'troll end summary + s'update history */}
-            {(stroll.summary.replay || updateHistory.length > 0) && (
+            {(stroll.summary.replay || walkUpdateHistory.length > 0) && (
               <View style={su.historySection}>
                 <Text style={su.historyHeading}>recent history</Text>
                 {stroll.summary.replay && (
@@ -1118,7 +1133,7 @@ export default function DeskScreen() {
                   />
                 )}
                 <UpdateHistoryCard
-                  entries={updateHistory}
+                  entries={walkUpdateHistory}
                   expanded={updatesExpanded}
                   onToggle={() => setUpdatesExpanded((v) => !v)}
                 />
@@ -1131,8 +1146,7 @@ export default function DeskScreen() {
           {bothConnected && !squat.baseline && (
             <CalibrationBanner modeName="s'quat" onPress={() => setShowSquatCalibModal(true)} />
           )}
-          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} />
-          <SensorReadings />
+          <SquatModeView onStart={() => { if (sessionActive) handleEndSession(); startMode("squat"); }} sensorReadings={<SensorReadings />} updateHistory={squatUpdateHistory} onScrubbingChange={(dragging) => setScrollEnabled(!dragging)} />
         </>)}
 
         {mode === "desk" && (<>
@@ -1194,7 +1208,7 @@ export default function DeskScreen() {
         </View>
 
         {/* Action buttons */}
-        {(topSensor.state.connected || bottomSensor.state.connected) && (
+        {bothConnected && (
           <>
             {tutorialStep === "supdate-tip" && (
               <View style={s.tutorialTip}>
@@ -1237,11 +1251,11 @@ export default function DeskScreen() {
             )}
 
             <View style={s.actionRow}>
-              {activeMode && activeMode !== "desk" ? (
+              {activeMode && activeMode !== "desk" && isNeutralCalibrated ? (
                 <PressFeedback style={s.updateBtn} onPress={handleStartNewSession}>
                   <Text style={s.updateBtnText}>switch to s'it</Text>
                 </PressFeedback>
-              ) : sessionActive || !bothConnected ? (
+              ) : sessionActive ? (
                 <>
                   <PressFeedback
                     style={[s.updateBtn, tutorialStep === "supdate-tip" && s.tutorialHighlight]}
@@ -1255,11 +1269,11 @@ export default function DeskScreen() {
                     <Text style={s.disconnectBtnText}>end s'ession</Text>
                   </PressFeedback>
                 </>
-              ) : (
+              ) : isNeutralCalibrated ? (
                 <PressFeedback style={s.updateBtn} onPress={handleStartNewSession}>
                   <Text style={s.updateBtnText}>start s'it</Text>
                 </PressFeedback>
-              )}
+              ) : null}
             </View>
           </>
         )}

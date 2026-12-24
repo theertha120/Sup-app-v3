@@ -90,10 +90,12 @@ test('s’troll s’updates and summaries ask session-coach with mode "walk"; s�
   assert.deepEqual(await provider.getStrollInsight({ sessionDurationMs: 1 }), { color: 'green', message: 'walk tall' });
   await provider.getStrollSummary({ sessionDurationMs: 2 });
   await provider.getSessionInsight({ sessionDurationMs: 3 });
+  await provider.getSquatInsight({ formCounts: { upright: 2 }, previousUpdates: [], dailySummary: null });
   assert.deepEqual(calls.map((c) => c.body), [
     { kind: 'insight', mode: 'walk', data: { sessionDurationMs: 1 } },
     { kind: 'summary', mode: 'walk', data: { sessionDurationMs: 2 } },
     { kind: 'insight', data: { sessionDurationMs: 3 } },
+    { kind: 'squat_insight', data: { formCounts: { upright: 2 }, previousUpdates: [], dailySummary: null } },
   ]);
   assert.ok(calls.every((c) => c.name === 'session-coach'));
 });
