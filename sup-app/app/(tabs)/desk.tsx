@@ -3,6 +3,7 @@ import { useSquatUpdateHistory } from "../../src/features/squat/useSquatUpdateHi
 import { useAuth } from "../../src/contexts/AuthContext";
 import PressFeedback from "@/src/components/ui/PressFeedback";
 import TutorialActions from "@/src/components/onboarding/TutorialActions";
+import { REPLAY_STATE_COLORS as STATE_COLORS } from "../../src/components/desk/replayPresentation";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   View, Text, StyleSheet, ScrollView,
@@ -53,16 +54,6 @@ function formatClockTime(ms: number): string {
 }
 
 // ── Posture colour system ─────────────────────────────────────────────────────
-
-const STATE_COLORS: Record<DeskPostureState, string> = {
-  upright:      "#4CAF50",
-  transition:   "#8BC34A",
-  forward_lean: "#CDDC39",
-  slouched:     "#FF9800",
-  severe:       "#F44336",
-  tilted_left:  "#FF9800",
-  tilted_right: "#FF9800",
-};
 
 const STATE_BG_COLORS: Record<DeskPostureState, string> = {
   upright:      "#E8F5E9",
