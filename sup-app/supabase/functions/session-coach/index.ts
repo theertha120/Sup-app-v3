@@ -1,5 +1,5 @@
 // Live in-session AI coach ("s'kipper") — mid-session updates and end-of-session
-// summaries for app/(tabs)/desk.tsx, called via supabase.functions.invoke() so
+// summaries for app/(tabs)/desk.tsx, for s'it and (with mode: "walk") s'troll, called via supabase.functions.invoke() so
 // the Anthropic key never leaves the server. JWT verification is left on
 // (deploy without --no-verify-jwt) since this is called by a logged-in app
 // user, not a cron job — unlike generate-daily-summaries, no manual auth
@@ -59,11 +59,37 @@ interface SessionSummaryData {
   highlights?: SessionHighlight[];
 }
 
+// s'troll (mirrors StrollInsightData / StrollSummaryData in aiProvider.ts).
+interface StrollInsightData {
+  sessionDurationMs: number;
+  walkingMs: number;
+  standingMs: number;
+  currentActivity: "walking" | "standing_still" | null;
+  currentState: string | null;
+  timeInCurrentStateMs: number;
+  stateTotals: Record<string, number | undefined>;
+  previousUpdates: string[];
+  dailySummary: string | null;
+}
+
+interface StrollSummaryData {
+  sessionDurationMs: number;
+  walkingMs: number;
+  standingMs: number;
+  stateTotals: Record<string, number | undefined>;
+  previousUpdates: string[];
+  comparison?: SessionComparisonMetric[] | null;
+  highlights?: SessionHighlight[];
+}
+
+// `mode` is left out by s'it (and by app builds from before s'troll had a coach).
 type RequestBody =
-  | { kind: "insight"; data: SessionInsightData }
+  | { kind: "insight"; mode?: "sit"; data: SessionInsightData }
+  | { kind: "summary"; mode?: "sit"; data: SessionSummaryData }
+  | { kind: "insight"; mode: "walk"; data: StrollInsightData }
+  | { kind: "summary"; mode: "walk"; data: StrollSummaryData }
   | { kind: "squat_insight"; data: SquatInsightData }
-  | { kind: "squat_summary"; data: SquatInsightData }
-  | { kind: "summary"; data: SessionSummaryData };
+  | { kind: "squat_summary"; data: SquatInsightData };
 
 interface CoachResult {
   color: InsightColor;
@@ -305,6 +331,138 @@ Respond with ONLY a JSON object, no other text:
   `.trim();
 }
 
+// ─── s'troll prompts ────────────────────────────────────────────────────────────
+
+const STROLL_GUIDE = `
+How s'up reads walking posture (two s'pots: between the shoulder blades and on the lower back). form is only read while walking; standing still is counted separately and is not good or bad.
+- good alignment: walking tall, spine neutral, the goal.
+- forward lean: trunk tipped forward from the hips, often from rushing, a heavy backpack or walking into the wind. fix: slow down a touch and let your legs carry you instead of leaning into each step, or tighten the backpack straps so it sits high and close.
+- slouched: upper back rounding, very often from looking down at a phone while walking. fix: put the phone away or hold it up at eye level, and look ahead about ten steps instead of at your feet.
+- severe slouch: deep rounding. fix: stop for a moment, roll your shoulders back and down, then walk on tall.
+- tilting left / right: leaning to one side, often from a bag on one shoulder or carrying something in one hand. fix: switch the bag to the other side, use both straps, or split the load between both hands.
+- there is no s'train in s'troll. xp: 5 xp for every full 10 minutes of s'troll (walking and standing still both count), shared with s'it towards a daily cap of 150.
+`.trim();
+
+const STROLL_STYLE_RULES = STYLE_RULES.replace("posture is important", "walk tall");
+
+function walkingPct(data: { walkingMs: number; standingMs: number }): number {
+  const total = data.walkingMs + data.standingMs;
+  return total > 0 ? Math.round((data.walkingMs / total) * 100) : 0;
+}
+
+function buildPromptStrollInsight(data: StrollInsightData): string {
+  const shares = stateShares(data.stateTotals);
+  const drag = biggestDrag(shares);
+  const now = data.currentActivity === null
+    ? "still getting a read on their movement"
+    : data.currentActivity === "standing_still"
+      ? `standing still for ${toMin(data.timeInCurrentStateMs)} minutes`
+      : `walking with ${STATE_LABEL[data.currentState ?? "upright"] ?? data.currentState}, held for ${toMin(data.timeInCurrentStateMs)} minutes`;
+
+  const previousSection = data.previousUpdates.length > 0
+    ? `\nPrevious s'updates this s'troll (do not repeat their wording or their suggestion; if a suggestion was given, check in on whether the data shows it worked):\n${data.previousUpdates.map((u, i) => `  ${i + 1}. ${u}`).join("\n")}`
+    : "";
+  const dailySection = data.dailySummary
+    ? `\nThe user's recent trend and today's focus (from their 7-day review, mostly about sitting; only use it if it fits walking):\n  ${data.dailySummary}`
+    : "";
+
+  return `
+You are s'kipper, the friendly posture coach in the s'up posture tracking app. The user is out on a s'troll (a walk tracked by s'up) and has just tapped for a mid-walk update. they are probably glancing at their phone while walking, so keep it short and easy to act on without stopping.
+
+Everything below describes ONLY the current s'troll. It is not the user's whole day, their sitting sessions or their history. Do not reference a daily total or earlier walks.
+
+${STROLL_GUIDE}
+
+s'troll so far:
+- Total time: ${toMin(data.sessionDurationMs)} minutes (${toMin(data.walkingMs)} min walking, ${toMin(data.standingMs)} min standing still, ${walkingPct(data)}% walking)
+- Right now: ${now}
+- Walking time in good alignment: ${uprightPct(shares)}%
+- Walking form breakdown (share of walking time, largest first):
+${breakdownLines(shares) || "  - no walking form recorded yet"}
+- Habit costing the most so far: ${drag ? `${drag.label} (${drag.pct}% of walking time)` : "none"}
+${previousSection}
+${dailySection}
+
+Write a 2 sentence mid-walk update:
+1. what is going well on this walk, backed by a number. if they have barely walked yet, encourage them to get moving instead.
+2. the one thing to change for the next few minutes of walking, taken from the fixes above. if they are walking with slouched, severe or tilted form right now, address that first. if they are in good alignment right now, tell them what to keep doing.
+Never tell them to look at their phone or the screen, and never suggest anything unsafe while walking (no closing eyes, no stretches mid-stride).
+
+${STROLL_STYLE_RULES}
+
+Pick the color from the data:
+- "green": good alignment is the majority of walking time and they are not slouched, severe or tilted right now.
+- "red": slouched or severe slouch makes up a large share of walking time, or they have been slouched/severe/tilted for several minutes right now.
+- "yellow": anything in between, or too little walking yet to tell.
+
+Respond with ONLY a JSON object, no other text:
+{"color": "yellow", "message": "your message here"}
+  `.trim();
+}
+
+function buildPromptStrollSummary(data: StrollSummaryData): string {
+  const shares = stateShares(data.stateTotals);
+  const drag = biggestDrag(shares);
+
+  const updatesSection = data.previousUpdates.length > 0
+    ? `\nMid-walk updates given (use these to say whether they followed through, and do not repeat the same suggestion word for word):\n${data.previousUpdates.map((u, i) => `  ${i + 1}. ${u}`).join("\n")}`
+    : "";
+  const comparison = data.comparison ?? null;
+  const comparisonSection = comparison?.length
+    ? `\nCompared with their previous s'troll (form shares are % of walking time; change is the difference):\n${comparison
+        .map((m) => `  - ${m.label}: ${m.current} now vs ${m.previous} last time (${m.change}${m.improved === null ? "" : m.improved ? ", better" : ", worse"})`)
+        .join("\n")}`
+    : "\nThere is no previous s'troll to compare with, so do not mention one.";
+  const highlights = data.highlights ?? [];
+  const highlightsSection = highlights.length
+    ? `\ns'troll highlights (shown to the user as a list right below your message):\n${highlights.map((h) => `  - ${h.label}: ${h.text}`).join("\n")}`
+    : "";
+
+  return `
+You are s'kipper, the friendly posture coach in the s'up posture tracking app. The user has just ended a s'troll (a walk tracked by s'up).
+
+Everything below describes the s'troll that just ended, plus a comparison with their single previous s'troll. It is not the user's whole day, their sitting sessions or their history. Do not reference a daily total or other sessions.
+
+${STROLL_GUIDE}
+
+Full s'troll data:
+- Total time: ${toMin(data.sessionDurationMs)} minutes (${toMin(data.walkingMs)} min walking, ${toMin(data.standingMs)} min standing still, ${walkingPct(data)}% walking)
+- Walking time in good alignment: ${uprightPct(shares)}%
+- Walking form breakdown (share of walking time, largest first):
+${breakdownLines(shares) || "  - no walking form recorded"}
+- Habit that cost the most: ${drag ? `${drag.label} (${drag.pct}% of walking time)` : "none"}
+${comparisonSection}
+${highlightsSection}
+${updatesSection}
+
+Write a 3-4 sentence end-of-walk summary in this order:
+1. a one-line verdict on the walk. if a comparison is provided, say whether it beat the previous s'troll using the biggest form change (for example "good alignment up 8% on last time"). otherwise use the good alignment percentage of walking time.
+2. what went well and should be kept up, backed by a number. you may point to one highlight but do not list them, the user already sees them.
+3. the one habit that cost the most, with its number.
+4. one specific thing to try on the next walk, taken from the fixes above (for example where to carry the bag, or keeping the phone away).
+If they walked for under 3 minutes, skip the deep analysis and just thank them and encourage a longer walk next time.
+
+${STROLL_STYLE_RULES}
+
+Pick the color from the data:
+- "green": good alignment was the majority of walking time.
+- "red": slouched and severe slouch together made up a large share of walking time.
+- "yellow": anything in between, or too little walking to tell.
+
+Respond with ONLY a JSON object, no other text:
+{"color": "yellow", "message": "your message here"}
+  `.trim();
+}
+
+/** Picks the prompt for a request: s'troll when mode is "walk", otherwise s'it. */
+export function buildPrompt(body: RequestBody): string {
+  if (body.kind === "squat_insight" || body.kind === "squat_summary") return squatInsight(body.data, body.kind === "squat_summary").prompt;
+  if (body.mode === "walk") {
+    return body.kind === "insight" ? buildPromptStrollInsight(body.data) : buildPromptStrollSummary(body.data);
+  }
+  return body.kind === "insight" ? buildPromptInsight(body.data) : buildPromptSummary(body.data);
+}
+
 // ─── Claude call + response parsing ────────────────────────────────────────────
 
 async function callClaude(prompt: string, maxTokens = 350): Promise<string> {
@@ -354,10 +512,9 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const squat = body.kind === "squat_insight" || body.kind === "squat_summary" ? squatInsight(body.data, body.kind === "squat_summary") : null;
-    const prompt = body.kind === "insight" ? buildPromptInsight(body.data)
-      : body.kind === "summary" ? buildPromptSummary(body.data)
-      : squat!.prompt;
+    const squat = body.kind === "squat_insight" || body.kind === "squat_summary"
+      ? squatInsight(body.data, body.kind === "squat_summary") : null;
+    const prompt = squat ? squat.prompt : buildPrompt(body);
 
     const raw = await callClaude(prompt);
     const result = parseResult(raw);

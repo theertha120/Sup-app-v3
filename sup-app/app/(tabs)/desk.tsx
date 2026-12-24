@@ -43,6 +43,7 @@ import {
 } from "../../src/lib/sessionHighlights";
 import { toLocalDateKey } from "../../src/lib/dateKey";
 import SessionReplay from "../../src/components/desk/SessionReplay";
+import { useStrollSummary } from "../../src/features/stroll/useStrollSummary";
 import {
   clearLastSessionSummary, loadLastSessionSummary, saveLastSessionSummary, StoredSessionSummary,
 } from "../../src/services/session/lastSessionSummaryStore";
@@ -108,7 +109,7 @@ const SKIPPER_INFO: Record<string, InfoModalEntry> = {
 // of SKIPPER_DISCLAIMER for s'kipper's message, since the card shows AI text.
 const SUMMARY_INFO: Record<string, InfoModalEntry> = {
   summary: {
-    title: "session end summary",
+    title: "s'it end summary",
     body:
       "a recap of the session you just ended. it stays here until you start a new s'ession.\n\n" +
       "• xp earned: 5 xp for every full 10 minutes of this session (sessions can earn " +
@@ -123,7 +124,151 @@ const SUMMARY_INFO: Record<string, InfoModalEntry> = {
       "• vs last session: how this session compares with your previous one. green is " +
       "better, red is worse.",
   },
+  stroll: {
+    title: "s'troll end summary",
+    body:
+      "a recap of the s'troll you just ended. it stays here until you start a new s'troll.\n\n" +
+      "• xp earned: 5 xp for every full 10 minutes of this s'troll, walking or standing still " +
+      "(sessions can earn up to 150 xp a day).\n\n" +
+      "• replay: your walk second by second, including when you stood still. tap play, change " +
+      "the speed, or drag the bar to jump to any moment.\n\n" +
+      "• s'kipper's message: written based on this s'troll's data. a friendly nudge, not " +
+      "medical advice, and not reviewed by a person.\n\n" +
+      "• highlights: how long you walked and stood still, your longest stretch walking tall, " +
+      "your longest slouch, and how often you got back to good form.\n\n" +
+      "• vs last s'troll: how this walk compares with your previous one. form shares are of " +
+      "walking time. green is better, red is worse.",
+  },
 };
+
+// ── s'troll replay ────────────────────────────────────────────────────────────
+// The s'troll timeline adds "standing_still" to the walking form states.
+const WALK_REPLAY_COLORS: Record<string, string> = { ...STATE_COLORS, standing_still: "#9E9E9E" };
+const WALK_REPLAY_LABELS: Record<string, string> = { ...STATE_LABELS, standing_still: "standing still" };
+const renderWalkReplayFigure = (state: string) => (
+  <WalkPostureFigure
+    state={state === "standing_still" ? "upright" : (state as DeskPostureState)}
+    color={WALK_REPLAY_COLORS[state] ?? STATE_COLORS.upright}
+    walking={state !== "standing_still"}
+  />
+);
+
+// ── End-of-session summary card (s'it and s'troll) ────────────────────────────
+function SessionSummaryCard({
+  title, replay, message, color, loading, highlights, comparison, compareLabel, loadingText,
+  expanded, onToggle, onInfo, stateColors, stateLabels, renderFigure, emptyText, onScrubbingChange,
+}: {
+  title: string;
+  replay: { startMs: number; endMs: number; score: number | null; timeline: PostureSegment[] };
+  message: string | null;
+  color: "green" | "yellow" | "red";
+  loading: boolean;
+  highlights: SessionHighlight[];
+  comparison: SessionComparisonMetric[] | null;
+  compareLabel: string;
+  loadingText: string;
+  expanded: boolean;
+  onToggle: () => void;
+  onInfo: () => void;
+  stateColors: Record<string, string>;
+  stateLabels: Record<string, string>;
+  renderFigure?: (state: string) => React.ReactNode;
+  emptyText?: string;
+  onScrubbingChange: (scrubbing: boolean) => void;
+}) {
+  return (
+    <View style={sm.card}>
+      <PressFeedback style={[sm.titleRow, !expanded && sm.titleRowCollapsed]} onPress={onToggle}>
+        <Text style={sm.title}>{title}</Text>
+        <InfoButton onPress={onInfo} color={colours.primary} style={ss.strainInfoBtn} />
+        <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={20} color="#1D014A" style={sm.chevron} />
+      </PressFeedback>
+
+      {expanded && (
+        <>
+          <SessionReplay
+            key={replay.startMs}
+            startMs={replay.startMs}
+            endMs={replay.endMs}
+            score={replay.score}
+            timeline={replay.timeline}
+            stateColors={stateColors}
+            stateLabels={stateLabels}
+            renderFigure={renderFigure}
+            emptyText={emptyText}
+            onScrubbingChange={onScrubbingChange}
+          />
+
+          <View style={[su.historyItem, sm.skipperRow]}>
+            <Image source={INSIGHT_MASCOT[color]} style={su.historyMascot} resizeMode="contain" />
+            <View style={[su.historyBubble, { borderWidth: 2, borderColor: INSIGHT_BORDER[color] }]}>
+              <Text style={su.historyText}>{loading ? loadingText : message ?? ""}</Text>
+            </View>
+          </View>
+
+          {highlights.length > 0 && (
+            <View style={su.summarySection}>
+              {highlights.map((h) => (
+                <Text key={h.label} style={su.highlightLine}>
+                  <Text style={su.highlightLabel}>{h.label}:</Text> {h.text}
+                </Text>
+              ))}
+            </View>
+          )}
+
+          {comparison && (
+            <View style={su.summarySection}>
+              <Text style={su.highlightLabel}>{compareLabel}</Text>
+              {comparison.map((m) => (
+                <View key={m.label} style={su.compareRow}>
+                  <Text style={su.compareLabel}>{m.label}</Text>
+                  <Text style={su.compareValue}>{m.current}</Text>
+                  <Text
+                    style={[
+                      su.compareChange,
+                      { color: m.improved === null ? "#888" : m.improved ? "#2E7D32" : "#C62828" },
+                    ]}
+                  >
+                    {m.change}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+// ── s'update history card (today's s'updates, all modes) ──────────────────────
+function UpdateHistoryCard({ entries, expanded, onToggle }: {
+  entries: { text: string; color: "green" | "yellow" | "red"; time: Date }[];
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (!entries.length) return null;
+  return (
+    <View style={sm.card}>
+      <PressFeedback style={[sm.titleRow, !expanded && sm.titleRowCollapsed]} onPress={onToggle}>
+        <Text style={sm.title}>s<Text style={su.historyHeadingApostrophe}>'</Text>update history</Text>
+        <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={20} color="#1D014A" style={sm.chevron} />
+      </PressFeedback>
+
+      {expanded && entries.map((entry, i) => (
+        <View key={i} style={su.historyItem}>
+          <Image source={INSIGHT_MASCOT[entry.color]} style={su.historyMascot} resizeMode="contain" />
+          <View style={[su.historyBubble, { borderWidth: 2, borderColor: INSIGHT_BORDER[entry.color] }]}>
+            <Text style={su.historyText}>{entry.text}</Text>
+            <Text style={su.historyTime}>
+              today, {entry.time.getHours()}:{String(entry.time.getMinutes()).padStart(2, "0")}
+            </Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 // ── Session stats row ─────────────────────────────────────────────────────────
 
@@ -295,7 +440,7 @@ function StrollStats() {
 // Shows live standing/walking + walking form from IMUContext (needs s'troll
 // calibration in s'pot setup). Runs while s'troll is the active mode.
 
-function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => void }) {
+function WalkModeView({ onStart, onEnd, onUpdate }: { onStart: () => void; onEnd: () => void; onUpdate: () => void }) {
   const { bothConnected, walkBaseline, walkPosture, activeMode } = useIMUContext();
   const running   = activeMode === "walk";
   const walking   = running && walkPosture?.activity === "walking";
@@ -337,9 +482,14 @@ function WalkModeView({ onStart, onEnd }: { onStart: () => void; onEnd: () => vo
     {bothConnected && walkBaseline && (
       <View style={s.actionRow}>
         {running ? (
-          <PressFeedback style={s.disconnectBtn} onPress={onEnd}>
-            <Text style={s.disconnectBtnText}>end s'troll</Text>
-          </PressFeedback>
+          <>
+            <PressFeedback style={s.updateBtn} onPress={onUpdate}>
+              <Text style={s.updateBtnText}>s'update</Text>
+            </PressFeedback>
+            <PressFeedback style={s.disconnectBtn} onPress={onEnd}>
+              <Text style={s.disconnectBtnText}>end s'troll</Text>
+            </PressFeedback>
+          </>
         ) : (
           <PressFeedback style={s.updateBtn} onPress={onStart}>
             <Text style={s.updateBtnText}>{activeMode ? "switch to s'troll" : "start s'troll"}</Text>
@@ -439,6 +589,8 @@ export default function DeskScreen() {
   const deskUpdates = useSquatUpdateHistory(userId, showToast, "desk");
   const updatePending = useRef(false);
   const updateOwner = useRef(userId); updateOwner.current = userId;
+  const walkUpdates = useSquatUpdateHistory(userId, showToast, "walk");
+
 
   // ── Use the global context — NOT a local hook ──────────────────────────────
   const {
@@ -450,8 +602,10 @@ export default function DeskScreen() {
     sessionStartTimeMs,
     endSessionKeepConnected, startNewSession,
     activeMode, startMode, endMode,
-    walkBaseline, squat, recoveredDeskSession,
+    walkBaseline, squat, recoveredDeskSession, walkSession, walkPosture,
+
   } = useIMUContext();
+  const stroll = useStrollSummary();
   const sessionActive = sessionStartTimeMs !== null;
 
   // --- State declarations ---
@@ -477,13 +631,16 @@ export default function DeskScreen() {
   const [updateColor, setUpdateColor] = useState<"green" | "yellow" | "red">("yellow");
   const [isLoadingUpdate, setIsLoadingUpdate] = useState(false);
   const updateHistory = deskUpdates.history.map(item => ({ text: item.text, color: item.color, time: new Date(item.created_at ?? Date.now()) }));
+  const walkUpdateHistory = walkUpdates.history.map(item => ({ text: item.text, color: item.color, time: new Date(item.created_at ?? Date.now()) }));
   const [summaryMessage, setSummaryMessage] = useState<string | null>(null);
   const [summaryColor, setSummaryColor] = useState<"green" | "yellow" | "red">("yellow");
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
   const [summaryComparison, setSummaryComparison] = useState<SessionComparisonMetric[] | null>(null);
   const [summaryHighlights, setSummaryHighlights] = useState<SessionHighlight[]>([]);
   const [showSkipperInfo, setShowSkipperInfo] = useState(false);
-  const [showSummaryInfo, setShowSummaryInfo] = useState(false);
+  // Which summary card's "?" is open: s'it ("summary") or s'troll ("stroll").
+  const [summaryInfoKey, setSummaryInfoKey] = useState<"summary" | "stroll" | null>(null);
+  const [strollSummaryExpanded, setStrollSummaryExpanded] = useState(false);
   // Snapshot taken on "end s'ession"; non-null = the summary is shown inline
   // on this screen until a new session starts.
   const [summaryReplay, setSummaryReplay] = useState<{
@@ -518,6 +675,7 @@ export default function DeskScreen() {
 
   // Closing the modal does not create a history entry or cancel a request.
   const handleCloseUpdateModal = () => setShowUpdateModal(false);
+
 
   // use the throttled posture for the figure/label to avoid flicker
   const currentState   = (displayPosture?.state ?? posture?.state ?? "upright") as DeskPostureState;
@@ -554,16 +712,20 @@ export default function DeskScreen() {
     : "rgba(163, 218, 225, 1)";
 
   const handleOpenUpdateModal = useCallback(async () => {
-    if (updatePending.current || !deskUpdates.historyLoaded) return;
+    const updateMode: "walk" | "desk" = activeMode === "walk" ? "walk" : "desk";
+    const selectedUpdates = updateMode === "walk" ? walkUpdates : deskUpdates;
+    if (updatePending.current || !selectedUpdates.historyLoaded) return;
     if (!userId) { showToast("sign in to use s'update.", "error"); return; }
     {
-      const nextAvailableAt = deskUpdates.lastRequest.current + UPDATE_COOLDOWN_MS;
+      const nextAvailableAt = selectedUpdates.lastRequest.current + UPDATE_COOLDOWN_MS;
+
       if (Date.now() < nextAvailableAt) {
         showToast(`you can s'update again at ${formatClockTime(nextAvailableAt)}`, "error");
         return;
       }
     }
     updatePending.current = true;
+
 
     setUpdateMessage(null);
     setIsLoadingUpdate(true);
@@ -599,24 +761,38 @@ export default function DeskScreen() {
         }
       }
 
-      const result = await aiProvider.getSessionInsight({
-        sessionDurationMs,
-        currentState,
-        timeInCurrentStateMs,
-        cpl,
-        sessionStats,
-        previousUpdates: updateHistory.map(h => h.text),
-        dailySummary,
-      });
+      const result = updateMode === "walk"
+        ? await aiProvider.getStrollInsight({
+            sessionDurationMs: walkSession?.trackedMs ?? 0,
+            walkingMs: walkSession?.walkingMs ?? 0,
+            standingMs: walkSession?.standingMs ?? 0,
+            currentActivity: walkPosture?.activity ?? null,
+            currentState: walkPosture?.activity === "walking" ? walkPosture.state ?? null : null,
+            timeInCurrentStateMs: walkSession ? Math.max(0, Date.now() - walkSession.currentSince) : 0,
+            stateTotals: walkSession?.stateMs ?? {},
+            previousUpdates: stroll.updatesSoFar(),
+            dailySummary,
+          })
+        : await aiProvider.getSessionInsight({
+            sessionDurationMs,
+            currentState,
+            timeInCurrentStateMs,
+            cpl,
+            sessionStats,
+            previousUpdates: updateHistory.map(h => h.text),
+            dailySummary,
+          });
       if (updateOwner.current !== userId) return;
+
       setUpdateMessage(result.message);
       setUpdateColor(result.color);
       if (result.message) {
         const now = Date.now();
-        deskUpdates.recordAttempt(userId, now);
-        const entry = { user_id: userId, text: result.message, color: result.color, mode: "desk" as const, created_at: new Date(now).toISOString() };
-        deskUpdates.addUpdate(entry);
-        void deskUpdates.saveUpdate(entry).catch(() => showToast("s'update save pending — we'll retry automatically.", "error"));
+        selectedUpdates.recordAttempt(userId, now);
+        const entry = { user_id: userId, text: result.message, color: result.color, mode: updateMode, created_at: new Date(now).toISOString() } as const;
+        selectedUpdates.addUpdate(entry);
+        if (updateMode === "walk") stroll.addUpdate(result.message);
+        void selectedUpdates.saveUpdate(entry).catch(() => showToast("s'update save pending — we'll retry automatically.", "error"));
       }
     } catch {
       setUpdateMessage("couldn't reach s'kipper right now, try again in a moment!");
@@ -625,7 +801,9 @@ export default function DeskScreen() {
       updatePending.current = false;
       setIsLoadingUpdate(false);
     }
-  }, [sessionDurationMs, currentState, timeInCurrentStateMs, cpl, sessionStats, updateHistory, deskUpdates, userId, showToast]);
+  }, [sessionDurationMs, currentState, timeInCurrentStateMs, cpl, sessionStats, updateHistory,
+      deskUpdates, walkUpdates, userId, showToast, activeMode, walkSession, walkPosture, stroll]);
+
 
   const handleEndSession = useCallback(async () => {
     if (!topSensor.state.connected && !bottomSensor.state.connected) return;
@@ -737,6 +915,12 @@ export default function DeskScreen() {
   useEffect(() => {
     if (summaryStartMs != null) setSummaryExpanded(false);
   }, [summaryStartMs]);
+
+  // Same for the s'troll card.
+  const strollSummaryStartMs = stroll.summary.replay?.startMs;
+  useEffect(() => {
+    if (strollSummaryStartMs != null) setStrollSummaryExpanded(false);
+  }, [strollSummaryStartMs]);
 
   // Restore the latest session's summary after an app restart.
   useEffect(() => {
@@ -859,8 +1043,8 @@ export default function DeskScreen() {
         metricInfo={SKIPPER_INFO}
       />
       <InfoModal
-        metricKey={showSummaryInfo ? "summary" : null}
-        onClose={() => setShowSummaryInfo(false)}
+        metricKey={summaryInfoKey}
+        onClose={() => setSummaryInfoKey(null)}
         metricInfo={SUMMARY_INFO}
       />
 
@@ -919,9 +1103,42 @@ export default function DeskScreen() {
             {bothConnected && !walkBaseline && (
               <CalibrationBanner modeName="s'troll" onPress={() => setShowWalkCalibModal(true)} />
             )}
-            <WalkModeView onStart={handleStartStroll} onEnd={endMode} />
+            <WalkModeView onStart={handleStartStroll} onEnd={endMode} onUpdate={handleOpenUpdateModal} />
             <StrollStats />
             <SensorReadings />
+
+            {/* Recent history: s'troll end summary + s'update history */}
+            {(stroll.summary.replay || walkUpdateHistory.length > 0) && (
+              <View style={su.historySection}>
+                <Text style={su.historyHeading}>recent history</Text>
+                {stroll.summary.replay && (
+                  <SessionSummaryCard
+                    title="s'troll end summary"
+                    replay={stroll.summary.replay}
+                    message={stroll.summary.message}
+                    color={stroll.summary.color}
+                    loading={stroll.summary.loading}
+                    highlights={stroll.summary.highlights}
+                    comparison={stroll.summary.comparison}
+                    compareLabel="vs last s'troll"
+                    loadingText="s'kipper is reviewing your s'troll..."
+                    expanded={strollSummaryExpanded}
+                    onToggle={() => setStrollSummaryExpanded((v) => !v)}
+                    onInfo={() => setSummaryInfoKey("stroll")}
+                    stateColors={WALK_REPLAY_COLORS}
+                    stateLabels={WALK_REPLAY_LABELS}
+                    renderFigure={renderWalkReplayFigure}
+                    emptyText="this s'troll was too short to replay."
+                    onScrubbingChange={(scrubbing) => setScrollEnabled(!scrubbing)}
+                  />
+                )}
+                <UpdateHistoryCard
+                  entries={walkUpdateHistory}
+                  expanded={updatesExpanded}
+                  onToggle={() => setUpdatesExpanded((v) => !v)}
+                />
+              </View>
+            )}
           </>
         )}
 
@@ -1080,105 +1297,38 @@ export default function DeskScreen() {
         {/* Raw sensor debug */}
         <SensorReadings />
 
-        {/* Recent history: session end summary + s'update history, each a collapsible card */}
+        {/* Recent history: s'it end summary + s'update history, each a collapsible card */}
         {(summaryReplay || updateHistory.length > 0) && (
           <View style={su.historySection}>
             <Text style={su.historyHeading}>recent history</Text>
 
             {/* End-of-session summary — stays until a new session starts */}
             {summaryReplay && (
-              <View style={sm.card}>
-                <PressFeedback
-                  style={[sm.titleRow, !summaryExpanded && sm.titleRowCollapsed]}
-                  onPress={() => setSummaryExpanded((v) => !v)}
-                >
-                  <Text style={sm.title}>session end summary</Text>
-                  <InfoButton onPress={() => setShowSummaryInfo(true)} color={colours.primary} style={ss.strainInfoBtn} />
-                  <Ionicons name={summaryExpanded ? "chevron-up" : "chevron-down"} size={20} color="#1D014A" style={sm.chevron} />
-                </PressFeedback>
-
-                {summaryExpanded && (
-                  <>
-                    <SessionReplay
-                      key={summaryReplay.startMs}
-                      startMs={summaryReplay.startMs}
-                      endMs={summaryReplay.endMs}
-                      score={summaryReplay.score}
-                      timeline={summaryReplay.timeline}
-                      stateColors={STATE_COLORS}
-                      stateLabels={STATE_LABELS}
-                      onScrubbingChange={(scrubbing) => setScrollEnabled(!scrubbing)}
-                    />
-
-                    <View style={[su.historyItem, sm.skipperRow]}>
-                      <Image source={INSIGHT_MASCOT[summaryColor]} style={su.historyMascot} resizeMode="contain" />
-                      <View style={[su.historyBubble, { borderWidth: 2, borderColor: INSIGHT_BORDER[summaryColor] }]}>
-                        <Text style={su.historyText}>
-                          {isLoadingSummary
-                            ? "s'kipper is reviewing your session..."
-                            : summaryMessage ?? ""}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {summaryHighlights.length > 0 && (
-                      <View style={su.summarySection}>
-                        {summaryHighlights.map((h) => (
-                          <Text key={h.label} style={su.highlightLine}>
-                            <Text style={su.highlightLabel}>{h.label}:</Text> {h.text}
-                          </Text>
-                        ))}
-                      </View>
-                    )}
-
-                    {summaryComparison && (
-                      <View style={su.summarySection}>
-                        <Text style={su.highlightLabel}>vs last session</Text>
-                        {summaryComparison.map((m) => (
-                          <View key={m.label} style={su.compareRow}>
-                            <Text style={su.compareLabel}>{m.label}</Text>
-                            <Text style={su.compareValue}>{m.current}</Text>
-                            <Text
-                              style={[
-                                su.compareChange,
-                                { color: m.improved === null ? "#888" : m.improved ? "#2E7D32" : "#C62828" },
-                              ]}
-                            >
-                              {m.change}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
-                  </>
-                )}
-              </View>
+              <SessionSummaryCard
+                title="s'it end summary"
+                replay={summaryReplay}
+                message={summaryMessage}
+                color={summaryColor}
+                loading={isLoadingSummary}
+                highlights={summaryHighlights}
+                comparison={summaryComparison}
+                compareLabel="vs last session"
+                loadingText="s'kipper is reviewing your session..."
+                expanded={summaryExpanded}
+                onToggle={() => setSummaryExpanded((v) => !v)}
+                onInfo={() => setSummaryInfoKey("summary")}
+                stateColors={STATE_COLORS}
+                stateLabels={STATE_LABELS}
+                onScrubbingChange={(scrubbing) => setScrollEnabled(!scrubbing)}
+              />
             )}
 
             {/* s'update history */}
-            {updateHistory.length > 0 && (
-              <View style={sm.card}>
-                <PressFeedback
-                  style={[sm.titleRow, !updatesExpanded && sm.titleRowCollapsed]}
-                  onPress={() => setUpdatesExpanded((v) => !v)}
-                >
-                  <Text style={sm.title}>s<Text style={su.historyHeadingApostrophe}>'</Text>update history</Text>
-                  <Ionicons name={updatesExpanded ? "chevron-up" : "chevron-down"} size={20} color="#1D014A" style={sm.chevron} />
-                </PressFeedback>
-
-                {updatesExpanded && updateHistory.map((entry, i) => (
-                  <View key={i} style={su.historyItem}>
-                    <Image source={INSIGHT_MASCOT[entry.color]} style={su.historyMascot} resizeMode="contain" />
-                    <View style={[su.historyBubble, { borderWidth: 2, borderColor: INSIGHT_BORDER[entry.color] }]}>
-                      <Text style={su.historyText}>{entry.text}</Text>
-                      <Text style={su.historyTime}>
-                        today, {entry.time.getHours()}:{String(entry.time.getMinutes()).padStart(2, "0")}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
+            <UpdateHistoryCard
+              entries={updateHistory}
+              expanded={updatesExpanded}
+              onToggle={() => setUpdatesExpanded((v) => !v)}
+            />
           </View>
         )}
         </>)}

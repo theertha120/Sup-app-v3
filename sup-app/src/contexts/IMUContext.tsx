@@ -85,14 +85,15 @@ import {
   classifySpinePosture,
 } from "../lib/imuParser";
 import { DeskPostureState } from "../components/desk/mockDeskPostureData";
+import type { PostureSegment } from "../lib/sessionHighlights";
 import { toLocalDateKey } from "../lib/dateKey";
 
 // ── Storage keys ──────────────────────────────────────────────────────────────
 
 const BASELINE_STORAGE_KEY       = "sup_clinical_baseline_v2";
 const NEUTRAL_OFFSET_STORAGE_KEY = "sup_neutral_offset_v1";
-// v2 = adds standing leans. Still v2 after dropping the back/left leans: older
-// saved baselines just carry two unused fields, so nobody has to recalibrate.
+// v2 = adds standing leans. Still v2 after dropping the backward lean: older
+// saved baselines just carry an unused field, so nobody has to recalibrate.
 const WALK_BASELINE_STORAGE_KEY = "sup_walk_baseline_v2";
 // The session currently being recorded. Removed when it's ended normally, so
 // one still here on launch belongs to an app process that died mid-session.
@@ -152,12 +153,12 @@ const STRAIN_MOVED_HOLD_MS = 5_000;
 // the step as low-confidence instead (CalibrationModal prompts to redo it).
 const MIN_RELIABLE_ORIENTATION_DEG = 5;
 
-// Walk calibration steps: 1 stand still, 2 lean forward, 3 lean right, 4 walk.
-// Each captures for 3s except walking, which needs several strides. (Back and
-// left leans were dropped: they only gave a displayed range, never used.)
-export type WalkCalibrationStep = 1 | 2 | 3 | 4;
-const WALK_STEP_SECONDS: Record<WalkCalibrationStep, number> = { 1: 3, 2: 3, 3: 3, 4: 10 };
-// Step 4 is flagged low-confidence unless walking moved the bottom s'pot at
+// Walk calibration steps: 1 stand still, 2–4 standing leans (fwd/right/left),
+// 5 walk. Each captures for 3s except walking, which needs several strides.
+// (The backward lean was dropped: it only gave a displayed range, never used.)
+export type WalkCalibrationStep = 1 | 2 | 3 | 4 | 5;
+const WALK_STEP_SECONDS: Record<WalkCalibrationStep, number> = { 1: 3, 2: 3, 3: 3, 4: 3, 5: 10 };
+// Step 5 is flagged low-confidence unless walking moved the bottom s'pot at
 // least this much (g of |accel| std dev) AND clearly more than standing did.
 const MIN_WALKING_MOTION_G   = 0.04;
 const MIN_WALK_TO_STILL_RATIO = 2;
@@ -277,8 +278,8 @@ export interface PostureResult {
   rollDiff: number;
 }
 
-/** s'it calibration steps: 1 sit tall, 2 lean forward, 3 lean right. */
-export type DeskCalibrationStep = 1 | 2 | 3;
+/** s'it calibration steps: 1 sit tall, 2 lean forward, 3 lean right, 4 lean left. */
+export type DeskCalibrationStep = 1 | 2 | 3 | 4;
 
 export interface CalibrationState {
   currentStep: DeskCalibrationStep | null;
@@ -304,7 +305,7 @@ export interface WalkCalibrationState {
   isComplete: boolean;
   /**
    * Set right after a capture that can't be trusted: step 2/3 when the lean
-   * was too small to tell which way the s'pots are mounted, step 4 when it
+   * was too small to tell which way the s'pots are mounted, step 5 when it
    * didn't look like walking. WalkCalibrationModal prompts a redo.
    */
   lowConfidenceStep: WalkCalibrationStep | null;
@@ -339,7 +340,16 @@ export interface WalkSessionStats {
   scoreSumMs: number;
   /** When the current activity/form state began (for "time in current state"). */
   currentSince: number;
+  /**
+   * What happened when, for the end-of-s'troll replay: walking form states,
+   * or "standing_still". Only this app process's part of the s'troll (a
+   * resumed s'troll starts a new timeline).
+   */
+  timeline: PostureSegment[];
 }
+
+/** A finished s'troll as handed to registerStrollEnded listeners. */
+export type EndedStroll = WalkSessionStats & { endedAt: number };
 
 export interface InterventionAlert {
   state: PostureState;
@@ -433,6 +443,12 @@ export interface IMUContextValue {
    * (React state) isn't updated. Refs only, no re-render.
    */
   registerLiveStatus: (fn: LiveStatusListener | null) => void;
+  /**
+   * Called once each time a s'troll ends (end button, switching mode, or the
+   * data stalling), with its final totals and timeline, so the desk screen can
+   * show the end-of-s'troll summary however it ended.
+   */
+  registerStrollEnded: (fn: ((ended: EndedStroll) => void) | null) => void;
 }
 
 export type LiveStatusListener = (update: {
@@ -461,14 +477,14 @@ const defaultSensorData: IMUSensorData = {
 
 const defaultCalibration: CalibrationState = {
   currentStep: null, countdown: null,
-  stepComplete: [false, false, false],
+  stepComplete: [false, false, false, false],
   isComplete: false,
   lowConfidenceStep: null,
 };
 
 const defaultWalkCalibration: WalkCalibrationState = {
   currentStep: null, countdown: null,
-  stepComplete: [false, false, false, false],
+  stepComplete: [false, false, false, false, false],
   isComplete: false,
   lowConfidenceStep: null,
   standingNeutral: null,
@@ -477,13 +493,14 @@ const defaultWalkCalibration: WalkCalibrationState = {
 interface WalkCapture {
   standing: { neutral: NeutralOffset; motionG: number } | null;
   walking:  { neutral: NeutralOffset; motionG: number } | null;
-  maxForward: number | null; maxRight: number | null;
+  maxForward: number | null;
+  maxRight:   number | null; maxLeft:     number | null;
   sagittalSign: 1 | -1 | null; lateralSign: 1 | -1 | null;
 }
 
 const emptyWalkCapture = (): WalkCapture => ({
   standing: null, walking: null,
-  maxForward: null, maxRight: null,
+  maxForward: null, maxRight: null, maxLeft: null,
   sagittalSign: null, lateralSign: null,
 });
 
@@ -535,6 +552,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const strollPersistAtRef        = useRef(0);
   // True from an unexpected s'pot drop mid-s'troll until it reconnects (the prompt covers it).
   const strollDisconnectedRef     = useRef(false);
+  const strollEndedRef            = useRef<((ended: EndedStroll) => void) | null>(null);
 
   const strollAggregates = (ws: WalkSessionStats): strollSync.StrollAggregates => ({
     totalDurationMs: ws.trackedMs,
@@ -637,6 +655,13 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     const ws = walkSessionRef.current;
     if (!ws) return;
     const agg = strollAggregates(ws);
+    try {
+      strollEndedRef.current?.({
+        ...ws, stateMs: { ...ws.stateMs }, timeline: ws.timeline.map((seg) => ({ ...seg })), endedAt: Date.now(),
+      });
+    } catch (e) {
+      captureError(e, "stroll-ended-listener");
+    }
     const id = strollIdRef.current;
     const uid = userIdRef.current;
     if (id) {
@@ -676,9 +701,9 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         ? {
             startedAt: resume.startedAt, trackedMs: resume.trackedMs, walkingMs: resume.walkingMs,
             standingMs: resume.standingMs, stateMs: { ...resume.stateMs }, scoreSumMs: resume.scoreSumMs,
-            currentSince: now,
+            currentSince: now, timeline: [],
           }
-        : { startedAt: now, trackedMs: 0, walkingMs: 0, standingMs: 0, stateMs: {}, scoreSumMs: 0, currentSince: now };
+        : { startedAt: now, trackedMs: 0, walkingMs: 0, standingMs: 0, stateMs: {}, scoreSumMs: 0, currentSince: now, timeline: [] };
       setWalkSession(walkSessionRef.current);
       strollIdRef.current = resume?.strollId ?? null;
       strollWatchdogFiresAtRef.current = resume?.watchdogFiresAt ?? 0;
@@ -824,13 +849,14 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
   const captureRef = useRef<{
     neutral: NeutralOffset | null;
-    maxForward: number | null; maxRight: number | null;
+    maxForward: number | null;
+    maxRight: number | null;   maxLeft: number | null;
     // Detected during steps 2/3 from the sign of the raw lean — null until a
     // reliable (>= MIN_RELIABLE_ORIENTATION_DEG) lean has been captured.
     sagittalSign: 1 | -1 | null;
     lateralSign:  1 | -1 | null;
   }>({
-    neutral: null, maxForward: null, maxRight: null,
+    neutral: null, maxForward: null, maxRight: null, maxLeft: null,
     sagittalSign: null, lateralSign: null,
   });
 
@@ -1011,7 +1037,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           walkCaptureRef.current = {
             standing: { neutral: saved.standingNeutral, motionG: saved.stillMotionG },
             walking:  { neutral: saved.walkingNeutral,  motionG: saved.walkingMotionG },
-            maxForward: saved.maxForwardDeg, maxRight: saved.maxRightDeg,
+            maxForward: saved.maxForwardDeg,
+            maxRight:   saved.maxRightDeg,   maxLeft:     saved.maxLeftDeg ?? null,
             sagittalSign: saved.sagittalSign, lateralSign: saved.lateralSign,
           };
           setWalkBaseline(saved);
@@ -1720,7 +1747,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     interruptSquat, onSquatPacket, applyMode,
   ]);
 
-  // ── 3-position calibration: sit tall, lean forward, lean right ───────────
+  // ── 4-position calibration: sit tall, lean forward, lean right, lean left ─
 
   const startCalibrationStep = useCallback((step: DeskCalibrationStep) => {
     resetPostureStability();
@@ -1796,6 +1823,11 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         } else {
           lowConfidence = true;
         }
+      } else if (step === 4) {
+        const neutral = captureRef.current.neutral;
+        const tPitch = neutral ? topPitch    - neutral.topPitch    : topPitch;
+        const bPitch = neutral ? bottomPitch - neutral.bottomPitch : bottomPitch;
+        captureRef.current.maxLeft     = Math.max(Math.abs(tPitch - bPitch), 5);
       }
 
       setCalibration((prev) => {
@@ -1803,11 +1835,11 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         updated[step - 1] = true;
         const allDone = updated.every(Boolean);
         if (allDone) {
-          const { neutral, maxForward, maxRight, sagittalSign, lateralSign } = captureRef.current;
-          if (neutral && maxForward !== null && maxRight !== null) {
+          const { neutral, maxForward, maxRight, maxLeft, sagittalSign, lateralSign } = captureRef.current;
+          if (neutral && maxForward !== null && maxRight !== null && maxLeft !== null) {
             const baseline: ClinicalBaseline = {
-              neutral, maxForwardDeg: maxForward, maxRightDeg: maxRight,
-              capturedAt: new Date().toISOString(),
+              neutral, maxForwardDeg: maxForward,
+              maxRightDeg: maxRight, maxLeftDeg: maxLeft, capturedAt: new Date().toISOString(),
               // Fall back to the historical defaults if steps 2/3 never got a
               // reliable lean (e.g. user skipped straight through) — matches
               // the app's pre-detection behaviour rather than guessing.
@@ -1836,11 +1868,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearInterval(samplingInterval); };
   }, [resetPostureStability]);
 
-  // ── Walk-mode calibration (4 steps) ───────────────────────────────────────
+  // ── Walk-mode calibration (5 steps) ───────────────────────────────────────
   // Step 1:    stand tall & still → standing neutral angles + still motion level.
-  // Steps 2–3: standing leans fwd/right → mounting orientation, measured from
-  //            the standing neutral, same maths as desk steps 2–3.
-  // Step 4:    walk naturally     → walking neutral angles (averaged over strides)
+  // Steps 2–4: standing leans fwd/right/left → lean ranges measured from
+  //            the standing neutral, same maths as desk steps 2–4 (incl.
+  //            mounting-orientation detection on steps 2 and 3).
+  // Step 5:    walk naturally    → walking neutral angles (averaged over strides)
   //                                 + walking motion level.
   // Motion level = std dev of the bottom s'pot's |accel| — near 0 standing,
   // clearly higher with each step's impact. Halfway between the two levels is
@@ -1913,6 +1946,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         } else {
           lowConfidence = true;
         }
+      } else if (step === 4) {
+        cap.maxLeft = Math.max(Math.abs(lateralDiff), 5);
       } else {
         cap.walking = { neutral, motionG };
         const still = cap.standing?.motionG ?? 0;
@@ -1923,13 +1958,15 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         const updated = [...prev.stepComplete];
         updated[step - 1] = true;
         const allDone = updated.every(Boolean);
-        const { standing, walking, maxForward, maxRight, sagittalSign, lateralSign } = cap;
-        if (allDone && standing && walking && maxForward !== null && maxRight !== null) {
+        const { standing, walking, maxForward, maxRight, maxLeft, sagittalSign, lateralSign } = cap;
+        if (allDone && standing && walking
+            && maxForward !== null && maxRight !== null && maxLeft !== null) {
           const baseline: WalkBaseline = {
             standingNeutral: standing.neutral,
             walkingNeutral:  walking.neutral,
             maxForwardDeg:   maxForward,
             maxRightDeg:     maxRight,
+            maxLeftDeg:      maxLeft,
             // Same fallback as desk when steps 2/3 never got a reliable lean.
             sagittalSign:    sagittalSign ?? DEFAULT_SAGITTAL_SIGN,
             lateralSign:     lateralSign  ?? DEFAULT_LATERAL_SIGN,
@@ -1968,7 +2005,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const resetCalibration = useCallback(() => {
     resetPostureStability();
     captureRef.current = {
-      neutral: null, maxForward: null, maxRight: null,
+      neutral: null, maxForward: null, maxRight: null, maxLeft: null,
       sagittalSign: null, lateralSign: null,
     };
     baselineRef.current    = null; neutralOffsetRef.current = null;
@@ -2160,6 +2197,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     liveStatusRef.current = fn;
   }, []);
 
+  const registerStrollEnded = useCallback((fn: ((ended: EndedStroll) => void) | null) => {
+    strollEndedRef.current = fn;
+  }, []);
+
   const bothConnected = topData.state.connected && bottomData.state.connected;
   useEffect(() => { if (!bothConnected) interruptSquat(); }, [bothConnected, interruptSquat]);
 
@@ -2239,6 +2280,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           } else {
             ws.standingMs += dt;
           }
+          // Timeline for the end-of-s'troll replay: extend the last stretch, or
+          // start a new one on a change (or after a gap, e.g. a s'pot drop).
+          const segState = activity === "walking" ? formState ?? "upright" : "standing_still";
+          const last = ws.timeline[ws.timeline.length - 1];
+          if (last && last.state === segState && last.endMs >= now - dt) last.endMs = now;
+          else ws.timeline.push({ state: segState, startMs: now - dt, endMs: now });
         }
         // Live status (Android notification / iOS Live Activity), also in the background.
         liveStatusRef.current?.({
@@ -2254,7 +2301,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         prev && prev.activity === next.activity && prev.state === next.state ? prev : next);
       if (ws && now - lastStatsPublishAt >= WALK_STATS_PUBLISH_MS) {
         lastStatsPublishAt = now;
-        setWalkSession({ ...ws, stateMs: { ...ws.stateMs } });
+        setWalkSession({ ...ws, stateMs: { ...ws.stateMs }, timeline: ws.timeline.slice() });
       }
     };
 
@@ -2317,6 +2364,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     setSessionStateTotals,
     registerStatsTick,
     registerLiveStatus,
+    registerStrollEnded,
   }), [
     squat, recoveredDeskSession, topData, bottomData, posture, bothConnected, sensorsReady,
     discoveredDevices, isScanning, scan, connect, disconnect, disconnectAll,
@@ -2328,7 +2376,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     shs, cpl, timeInCurrentStateMs, sessionDurationMs, sessionStartTimeMs,
     neckAlignmentPercent, shoulderBalancePercent, upperBackPercent,
     shouldNudge, activeIntervention, confirmMovement, dismissIntervention,
-    setSessionStateTotals, registerStatsTick, registerLiveStatus,
+    setSessionStateTotals, registerStatsTick, registerLiveStatus, registerStrollEnded,
   ]);
 
   return (

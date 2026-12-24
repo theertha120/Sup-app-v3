@@ -197,3 +197,106 @@ export function compareSessions(
     }),
   ];
 }
+
+// ─── s'troll ────────────────────────────────────────────────────────────────
+// A s'troll timeline holds walking form states plus "standing_still"; the
+// state totals cover walking time only (form isn't read while standing).
+
+const STANDING = "standing_still";
+
+/** End-of-s'troll highlights: walking vs standing, best form streak, longest slouch, corrections. */
+export function computeStrollHighlights(segments: PostureSegment[]): SessionHighlight[] {
+  if (!segments.length) return [];
+  const highlights: SessionHighlight[] = [];
+
+  let walkingMs = 0;
+  let standingMs = 0;
+  for (const s of segments) {
+    if (s.state === STANDING) standingMs += s.endMs - s.startMs;
+    else walkingMs += s.endMs - s.startMs;
+  }
+  highlights.push({
+    label: "Walking",
+    text: standingMs >= MIN_REPORTABLE_MS
+      ? `${fmtMin(walkingMs)} walking, ${fmtMin(standingMs)} standing still`
+      : `${fmtMin(walkingMs)} walking`,
+  });
+
+  // Standing still is neutral: it neither breaks nor extends a walking-form run.
+  const walking = segments.filter((s) => s.state !== STANDING);
+  if (!walking.length) return highlights;
+  const formRuns = toRuns(walking, (s) => (s === "upright" ? "good" : BAD_STATES.has(s) ? "bad" : "neutral"));
+
+  // A stop (e.g. at a crossing) doesn't end a streak, but only walking time counts towards it.
+  const walkedIn = (r: Run) => walking.reduce(
+    (sum, s) => sum + Math.max(0, Math.min(s.endMs, r.endMs) - Math.max(s.startMs, r.startMs)), 0);
+  const streak = formRuns
+    .filter((r) => r.cat === "good")
+    .reduce<{ run: Run; ms: number } | null>((best, r) => {
+      const ms = walkedIn(r);
+      return !best || ms > best.ms ? { run: r, ms } : best;
+    }, null);
+  if (streak && streak.ms >= MIN_REPORTABLE_MS) {
+    highlights.push({
+      label: "Best streak",
+      text: `${fmtMin(streak.ms)} walking tall, ${fmtClock(streak.run.startMs)}-${fmtClock(streak.run.endMs)}`,
+    });
+  }
+
+  const slouch = longest(toRuns(walking, (s) => (SLOUCH_STATES.has(s) ? "slouch" : "other")), "slouch");
+  highlights.push({
+    label: "Longest slouch",
+    text: slouch && slouch.endMs - slouch.startMs >= MIN_REPORTABLE_MS
+      ? `${fmtMin(slouch.endMs - slouch.startMs)}, starting ${fmtClock(slouch.startMs)}`
+      : "None over a minute",
+  });
+
+  let corrections = 0;
+  let hadBad = false;
+  let lastCat: string | null = null;
+  for (const r of formRuns) {
+    if (r.cat === "neutral") continue;
+    if (r.cat === "bad") hadBad = true;
+    if (r.cat === "good" && lastCat === "bad") corrections++;
+    lastCat = r.cat;
+  }
+  highlights.push({
+    label: "Corrections",
+    text: corrections > 0
+      ? `You fixed your form ${corrections} time${corrections === 1 ? "" : "s"}`
+      : hadBad ? "None yet, try lifting your gaze as soon as you notice a slump" : "None needed",
+  });
+
+  return highlights;
+}
+
+/**
+ * This s'troll vs the previous one: length and walking time as % change, then
+ * walking-form shares (of walking time) as the difference in points.
+ */
+export function compareStrolls(
+  current: { durationMs: number; walkingMs: number; stateTotals: StateTotals },
+  previous: { durationMs: number; walkingMs: number; stateTotals: StateTotals },
+): SessionComparisonMetric[] {
+  const pctChange = (cur: number, prev: number) => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : 0);
+  const timeMetric = (label: string, cur: number, prev: number): SessionComparisonMetric => {
+    const change = pctChange(cur, prev);
+    return { label, current: fmtMin(cur), previous: fmtMin(prev), change: signed(change), improved: change === 0 ? null : change > 0 };
+  };
+  return [
+    timeMetric("s'troll length", current.durationMs, previous.durationMs),
+    timeMetric("Walking time", current.walkingMs, previous.walkingMs),
+    ...SHARE_METRICS.map((m) => {
+      const cur = sharePct(current.stateTotals, m.states);
+      const prev = sharePct(previous.stateTotals, m.states);
+      const diff = cur - prev;
+      return {
+        label: m.label,
+        current: `${cur}%`,
+        previous: `${prev}%`,
+        change: signed(diff),
+        improved: diff === 0 ? null : (diff > 0) === m.higherIsBetter,
+      };
+    }),
+  ];
+}

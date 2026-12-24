@@ -28,6 +28,7 @@ import { colours } from "@/theme/colours";
 import { InfoButton, InfoModal } from "@/src/components/ui/InfoModal";
 import { addDaysToDateKey, toLocalDateKey } from "@/src/lib/dateKey";
 import { formatSessionMins } from "@/src/lib/formatDuration";
+import ModeTabs, { type TrackingMode } from "@/src/components/ui/ModeTabs";
 import { captureError } from "@/src/lib/sentry";
 import { Ionicons } from "@expo/vector-icons";
 import type { DailyGoal } from "@/src/lib/goals/dailyGoals";
@@ -216,6 +217,8 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
   const [dailyPair, setDailyPair] = useState<DailyPosturePair>({ today: null, previous: null });
 
   const [activeInfo, setActiveInfo] = useState<string | null>(null);
+  // Which mode the s'napshot shows: s'it / s'troll (share of time) or s'quat (share of reps).
+  const [snapshotMode, setSnapshotMode] = useState<TrackingMode>("desk");
 
   // Stale-while-revalidate: paint the cached pair (if under a minute old), then
   // replace it with a fresh fetch and re-cache.
@@ -274,7 +277,10 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
   // The day's score is now the XP earned that day, added up through the day (docs/xp.md).
   // [s'up s'core — RETIRED] const supScore = today?.supScore ?? 0;
   const supScore = today?.xp ?? 0;
-  const stateTotals = today?.stateTotals ?? {};
+  const stateTotals: Partial<Record<string, number>> =
+    (snapshotMode === "walk" ? today?.strollStateTotals
+      : snapshotMode === "squat" ? today?.squatFormCounts
+      : today?.stateTotals) ?? {};
 
   // Previous day
   // [s'up s'core — RETIRED] const prevSupScore = previous?.supScore ?? 0;
@@ -328,7 +334,7 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
   const METRIC_INFO: Record<string, { title: string; body: string }> = {
     snapshot: {
       title: "s'napshot",
-      body: `a real-time summary of today's posture activity. the bar shows your average posture quality across today's sessions.\ntips below are personalised to your current posture patterns.\n\ngo into desk mode to see the data from each session.`,
+      body: `a real-time summary of today's posture activity. the bar shows how your posture was split across each state today. switch between the tabs:\n\n• s'it: share of your s'it time.\n• s'troll: share of your walking time (standing still isn't counted).\n• s'quat: share of your s'quats, by the form of each rep.\n\ngo into the desk page to see the data from each session.`,
     },
     session: {
       title: "s'ession",
@@ -391,8 +397,19 @@ export default function DailySummary({ completedGoals = [], onTipLayout }: {
       >
         <InfoButton onPress={() => setActiveInfo("snapshot")} color={PRIMARY_TEXT} />
         <Text style={styles.cardTitle}>s'napshot</Text>
-        <ScoreBar postureAverages={POSTURE_AVERAGES} />
-        <PostureBreakdown stats={POSTURE_STATS} />
+        <ModeTabs mode={snapshotMode} onChange={setSnapshotMode} style={styles.snapshotTabs} />
+        {TOTAL > 0 ? (
+          <>
+            <ScoreBar postureAverages={POSTURE_AVERAGES} />
+            <PostureBreakdown stats={POSTURE_STATS} />
+          </>
+        ) : (
+          <Text style={styles.snapshotEmpty}>
+            {snapshotMode === "walk" ? "no s'troll walking today yet."
+              : snapshotMode === "squat" ? "no s'quats today yet."
+              : "no s'it tracked today yet."}
+          </Text>
+        )}
       </View>
 
       {tutorialStep === "snapshot-tip-stats" && (
@@ -536,6 +553,11 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   // Matches stats.tsx's card title
+  snapshotTabs: { marginBottom: 10 },
+  snapshotEmpty: {
+    fontFamily: "Agrandir-Regular", fontSize: 13, color: PRIMARY_TEXT, opacity: 0.6,
+    textAlign: "center", paddingVertical: 16,
+  },
   cardTitle: {
     fontFamily: "Agrandir-GrandHeavy",
     fontSize: 14,

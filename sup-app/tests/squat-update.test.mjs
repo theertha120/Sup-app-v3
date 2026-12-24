@@ -121,15 +121,19 @@ test('squat update sends only current reps and previous successful squat updates
   mounted.unmount();
 });
 
-test('saved update history filters squat and desk records by account and mode', async () => {
+test('saved update history filters squat, walk and desk records by account and mode', async () => {
   const fake = fakeSupabase(() => ({ data: [], error: null }));
   const { sUpdatesService } = loadTs('src/services/posture/s_updatesService.ts', { mocks: { '@/src/lib/supabase': fake.module } });
   await sUpdatesService.getTodaySUpdates('user-1', 'squat');
   await sUpdatesService.getTodaySUpdates('user-1');
   await sUpdatesService.getRecentSUpdates('user-1', 1, 'squat');
+  await sUpdatesService.getTodaySUpdates('user-1', 'walk');
   assert.deepEqual(fake.queries.map(q => eqs(q)), [
     { user_id: 'user-1', mode: 'squat' }, { user_id: 'user-1', mode: 'desk' }, { user_id: 'user-1', mode: 'squat' },
+    { user_id: 'user-1', mode: 'walk' },
   ]);
+  await sUpdatesService.saveSUpdate('user-1', 'walk update', 'green', undefined, 'walk');
+  assert.equal(fake.queries.at(-1).ops.find(op => op[0] === 'insert')[1].mode, 'walk');
 });
 
 test('tracking screen preloads squat history before the squat tab opens and keeps it across tab switches', async () => {

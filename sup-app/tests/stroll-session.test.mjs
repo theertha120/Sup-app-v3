@@ -20,7 +20,7 @@ const WALK_BASELINE = {
   capturedAt: '2026-11-01T00:00:00Z',
 };
 
-test('s’troll calibration is 4 steps: stand, lean forward, lean right, walk', async () => {
+test('s’troll calibration is 5 steps: stand, lean forward, lean right, lean left, walk', async () => {
   const s = setupImu({ autoDesk: false });
   await flush();
   s.connected('top'); s.connected('bottom');
@@ -43,20 +43,21 @@ test('s’troll calibration is 4 steps: stand, lean forward, lean right, walk', 
   step(1, {}, 3);
   step(2, { topRoll: -20 }, 3);
   step(3, { topPitch: 12 }, 3);
+  step(4, { topPitch: -9 }, 3);
   assert.equal(s.ctx().walkBaseline, null, 'not saved before the walking step');
-  step(4, {}, 10, true);
+  step(5, {}, 10, true);
   await flush();
 
   const cal = s.ctx().walkCalibration;
-  assert.deepEqual(cal.stepComplete, [true, true, true, true]);
+  assert.deepEqual(cal.stepComplete, [true, true, true, true, true]);
   assert.equal(cal.isComplete, true);
   assert.equal(cal.lowConfidenceStep, null);
   const b = s.ctx().walkBaseline;
-  assert.ok(Math.abs(b.maxForwardDeg - 20) < 0.05 && Math.abs(b.maxRightDeg - 12) < 0.05);
+  const near = (a, e) => assert.ok(Math.abs(a - e) < 0.05, `${a} ≉ ${e}`);
+  near(b.maxForwardDeg, 20); near(b.maxRightDeg, 12); near(b.maxLeftDeg, 9);
   assert.equal(b.sagittalSign, -1);
   assert.equal(b.lateralSign, 1);
-  assert.equal('maxBackwardDeg' in b, false, 'back / left leans are no longer captured');
-  assert.equal('maxLeftDeg' in b, false);
+  assert.equal('maxBackwardDeg' in b, false, 'the backward lean is no longer captured');
   assert.ok(b.walkingMotionG > b.stillMotionG);
   assert.ok(s.storage.store.has('sup_walk_baseline_v2'));
 });
@@ -225,6 +226,47 @@ test('an unexpected drop mid-s\'troll saves it and asks to reconnect or end', as
   assert.equal(s.ctx().activeMode, null);
   assert.equal(s.calls.strollEnd.length, 1);
 });
+
+// ─── End-of-s'troll summary hand-off ──────────────────────────────────────────
+
+test('a s’troll records a walking / standing timeline and hands it over once when it ends', async () => {
+  const s = await strolling();
+  const ended = [];
+  s.ctx().registerStrollEnded((e) => ended.push(e));
+  walk(s, 20 * SEC);
+  walk(s, 5 * SEC, { walking: false });
+  walk(s, 10 * SEC);
+  s.ctx().endMode();
+  s.rerender();
+  await flush();
+
+  assert.equal(ended.length, 1, 'once');
+  const e = ended[0];
+  assert.ok(e.endedAt >= e.startedAt);
+  const states = e.timeline.map((seg) => seg.state);
+  assert.ok(states.includes('upright'), 'walking form');
+  assert.ok(states.includes('standing_still'), 'standing still');
+  assert.ok(states.indexOf('standing_still') > states.indexOf('upright'), 'in order');
+  const timelineMs = e.timeline.reduce((sum, seg) => sum + seg.endMs - seg.startMs, 0);
+  assert.equal(timelineMs, e.trackedMs, 'the timeline covers exactly the tracked time');
+  assert.equal(e.trackedMs, s.calls.strollEnd[0].agg.totalDurationMs, 'same totals as the saved row');
+  for (let i = 1; i < e.timeline.length; i++) {
+    assert.notEqual(e.timeline[i].state, e.timeline[i - 1].state, 'neighbouring stretches differ');
+  }
+});
+
+test('switching from s’troll to s’it also hands the s’troll over for its summary', async () => {
+  const s = await strolling();
+  const ended = [];
+  s.ctx().registerStrollEnded((e) => ended.push(e));
+  walk(s, 5 * SEC);
+  s.ctx().startMode('desk');
+  s.rerender();
+  await flush();
+  assert.equal(ended.length, 1);
+  s.ctx().registerStrollEnded(null);
+});
+
 test('BLE disconnect status snapshots stroll before render and refreshes daily totals without ending',async()=>{
  const s=await strolling();walk(s,5*SEC);await flush();
  const before=s.calls.strollSnapshot.length;

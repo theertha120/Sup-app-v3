@@ -40,8 +40,8 @@ import { captureError } from "@/src/lib/sentry";
 type StepId = 0 | 1 | 2 | 3;
 const LAST_STEP: StepId = 3;
 
-// NEW: daily AI summary is generated at 8am (SGT) for all users — no longer user-selectable
-const FIXED_DAILY_RUN_HOUR = 8;
+// NEW: daily AI summary is generated at midnight (SGT) for all users — no longer user-selectable
+const FIXED_DAILY_RUN_HOUR = 0;
 
 // OLD: only used by the daily-run summary check (disabled)
 // /** Today's date in SGT (UTC+8) as YYYY-MM-DD */
@@ -154,7 +154,7 @@ export default function CoachingSetupModal({
       activeTimeEnd: end,
       weeklyGoals,
       // OLD: dailyRun: dailyRunHour,
-      // NEW: fixed 8am for all users
+      // NEW: fixed midnight for all users
       dailyRun: FIXED_DAILY_RUN_HOUR,
     };
   };

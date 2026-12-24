@@ -140,6 +140,48 @@ export async function endStroll(strollId: string | null, agg: StrollAggregates, 
   });
 }
 
+export interface PreviousStrollSnapshot {
+  startedAt: string;
+  totalDurationMs: number;
+  walkingMs: number;
+  /** Walking time per form state. */
+  stateTotals: StateTotals;
+}
+
+/**
+ * The latest completed s'troll that started before `beforeMs` (the current
+ * s'troll's start), for the end-of-s'troll comparison. Like s'it's
+ * fetchPreviousSession, s'trolls under a minute are skipped. Never throws:
+ * null means "nothing to compare with" (also when offline).
+ */
+export async function fetchPreviousStroll(userId: string | null, beforeMs: number): Promise<PreviousStrollSnapshot | null> {
+  if (!userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from("stroll_sessions")
+      .select("started_at, total_duration_ms, walking_ms, state_totals")
+      .eq("user_id", userId)
+      .eq("is_completed_session", true)
+      .lt("started_at", new Date(beforeMs).toISOString())
+      .gte("total_duration_ms", 60_000)
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) { console.warn("[strollSync] fetchPreviousStroll failed", error); return null; }
+    if (!data) return null;
+    const totals = data.state_totals;
+    return {
+      startedAt: data.started_at as string,
+      totalDurationMs: Number(data.total_duration_ms ?? 0),
+      walkingMs: Number(data.walking_ms ?? 0),
+      stateTotals: totals && typeof totals === "object" && !Array.isArray(totals) ? (totals as StateTotals) : {},
+    };
+  } catch (e) {
+    console.warn("[strollSync] fetchPreviousStroll threw", e);
+    return null;
+  }
+}
+
 /**
  * Rebuilds stroll_daily for one phone-local day from every stroll_sessions row
  * that started that day. Recomputed from scratch, so a session that completes

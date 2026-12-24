@@ -14,7 +14,7 @@ function pagesFor(history, range, today = new Date(2026, 10, 13, 15, 0)) {
   const clock = fakeClock(today.getTime());
   const { buildPages } = extractDeclarations('app/(tabs)/stats.tsx', [
     'fmt', 'fmtFull', 'getPageCountFromRows', 'toDateKey', 'DAY_LABELS', 'emptyStateTotals',
-    'accumulateStateTotals', 'periodScoreOf', 'modeMinsOf', 'sumModeMins', 'sessionMinsOf', 'buildPages',
+    'accumulateStateTotals', 'accumulateModeTotals', 'periodScoreOf', 'modeMinsOf', 'sumModeMins', 'sessionMinsOf', 'buildPages',
   ], { Date: clock.Date, toLocalDateKey, supScoreForRows });
   return buildPages(history, range);
 }

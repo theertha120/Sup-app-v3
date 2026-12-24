@@ -5,6 +5,7 @@
  * posture timeline (from useSessionStats) through DeskPostureFigure, with
  * play/pause, a speed toggle and a draggable scrubber. Also renders the
  * summary header: "11 nov, 14:20 - 15:40 · 1h 20min" + the XP the session earned (replaced the session s'core).
+ * s'troll passes its own figure (renderFigure) and states, incl. "standing_still".
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -37,14 +38,20 @@ interface Props {
   endMs: number;
   score: number | null;
   timeline: PostureSegment[];
-  stateColors: Record<DeskPostureState, string>;
-  stateLabels: Record<DeskPostureState, string>;
+  /** Colour / label per timeline state (s'it's posture states, or s'troll's plus "standing_still"). */
+  stateColors: Record<string, string>;
+  stateLabels: Record<string, string>;
+  /** The figure for a state; defaults to the s'it desk figure. */
+  renderFigure?: (state: string) => React.ReactNode;
+  /** Shown instead of the replay when there is no timeline. */
+  emptyText?: string;
   /** Lets the parent lock its ScrollView while the scrubber is being dragged. */
   onScrubbingChange?: (scrubbing: boolean) => void;
 }
 
 export default function SessionReplay({
-  startMs, endMs, score, timeline, stateColors, stateLabels, onScrubbingChange,
+  startMs, endMs, score, timeline, stateColors, stateLabels, onScrubbingChange, renderFigure,
+  emptyText = "this session was too short to replay.",
 }: Props) {
   const hasTimeline = timeline.length > 0;
   const playStart = hasTimeline ? timeline[0].startMs : startMs;
@@ -132,12 +139,12 @@ export default function SessionReplay({
 
   // Posture at the playhead: last segment that started at or before it.
   const atMs = playStart + posMs;
-  let currentState: DeskPostureState = "upright";
+  let currentState: string = timeline[0]?.state ?? "upright";
   for (const seg of timeline) {
     if (seg.startMs > atMs) break;
-    currentState = seg.state as DeskPostureState;
+    currentState = seg.state;
   }
-  const stateColor = stateColors[currentState];
+  const stateColor = stateColors[currentState] ?? "#999";
   const progress   = posMs / spanMs;
 
   return (
@@ -156,18 +163,20 @@ export default function SessionReplay({
       </View>
 
       {!hasTimeline ? (
-        <Text style={st.emptyText}>this session was too short to replay.</Text>
+        <Text style={st.emptyText}>{emptyText}</Text>
       ) : (
         <>
           <View style={[st.stateStrip, { backgroundColor: stateColor + "1F" }]}>
             <View style={[st.stateDot, { backgroundColor: stateColor }]} />
-            <Text style={[st.stateText, { color: stateColor }]}>{stateLabels[currentState]}</Text>
+            <Text style={[st.stateText, { color: stateColor }]}>{stateLabels[currentState] ?? currentState}</Text>
             <Text style={st.stateClock}>{clock(atMs)}</Text>
           </View>
 
           {/* Figure is 260px wide; scale it down to fit the summary card */}
           <View style={st.figureScale}>
-            <DeskPostureFigure state={currentState} score={FIGURE_SCORE[currentState]} />
+            {renderFigure
+              ? renderFigure(currentState)
+              : <DeskPostureFigure state={currentState as DeskPostureState} score={FIGURE_SCORE[currentState as DeskPostureState] ?? 95} />}
           </View>
 
           {/* Scrubber: posture-coloured track + draggable thumb */}
@@ -181,7 +190,7 @@ export default function SessionReplay({
                     left: `${((seg.startMs - playStart) / spanMs) * 100}%`,
                     width: `${((seg.endMs - seg.startMs) / spanMs) * 100}%`,
                     top: 0, bottom: 0,
-                    backgroundColor: stateColors[seg.state as DeskPostureState] ?? "#ccc",
+                    backgroundColor: stateColors[seg.state] ?? "#ccc",
                   }}
                 />
               ))}

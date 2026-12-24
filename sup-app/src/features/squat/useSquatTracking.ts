@@ -55,7 +55,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     alive.current = true;
     AsyncStorage.getItem(STORAGE_KEY).then(raw => {
       if (!alive.current || !raw) return;
-      // Old 7-step baselines (with back / left leans) are converted, not discarded.
+      // Older 7-step / 5-step baselines (with back / side leans) are converted, not discarded.
       const saved = upgradeSquatBaseline(JSON.parse(raw));
       if (validSquatBaseline(saved)) { setBaseline(saved); setCaptures(saved.captures); }
       else setError('please complete the new squat calibration.');
@@ -169,14 +169,14 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
           if (c.index === SQUAT_STEP.squat && Math.abs(values.excursion) < 6) {
             setError('we could not distinguish this squat from standing using the back angles. check placement and retry a comfortable squat.'); return;
           }
-          // Each form lean is captured from the comfortable squat.
+          // The forward lean is captured from the comfortable squat.
           if (c.index > SQUAT_STEP.squat) {
             const squatDirection = Math.sign(squatAngles(records[1]!.angles, standing).excursion);
             if (values.excursion * squatDirection < 6) {
               setError('return to your comfortable squat before capturing this form position.'); return;
             }
           }
-          if ((c.index === SQUAT_STEP.forward && Math.abs(values.sagittal) < 3) || (c.index === SQUAT_STEP.right && Math.abs(values.lateral) < 3)) {
+          if (c.index === SQUAT_STEP.forward && Math.abs(values.sagittal) < 3) {
             setError('that change was too small to establish sensor orientation. retry a gentle, comfortable lean.'); return;
           }
         }

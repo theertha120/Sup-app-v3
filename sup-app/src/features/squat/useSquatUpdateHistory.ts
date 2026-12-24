@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sUpdatesService, type SUpdate } from '../../services/posture/s_updatesService';
 
 /** Kept at screen level so switching mode tabs does not restart the history load. */
-export function useSquatUpdateHistory(userId: string | null, onError: (message: string, tone: 'error') => void, mode: 'desk' | 'squat' = 'squat') {
+export function useSquatUpdateHistory(userId: string | null, onError: (message: string, tone: 'error') => void, mode: 'desk' | 'walk' | 'squat' = 'squat') {
   const [data, setData] = useState<{ owner: string | null; history: SUpdate[]; loaded: boolean }>({ owner: null, history: [], loaded: false });
   const lastRequest = useRef(0);
   const owner = useRef(userId); owner.current = userId;

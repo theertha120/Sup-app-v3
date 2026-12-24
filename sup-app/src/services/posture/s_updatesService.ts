@@ -7,12 +7,12 @@ export interface SUpdate {
   color: "green" | "yellow" | "red";
   session_id?: string;
   created_at?: string;
-  mode?: 'desk' | 'squat';
+  mode?: 'desk' | 'walk' | 'squat';
 }
 
 export const sUpdatesService = {
   // Save a new s'update
-  async saveSUpdate(userId: string, text: string, color: "green" | "yellow" | "red", sessionId?: string, mode: 'desk' | 'squat' = 'desk', id?: string, createdAt?: string) {
+  async saveSUpdate(userId: string, text: string, color: "green" | "yellow" | "red", sessionId?: string, mode: 'desk' | 'walk' | 'squat' = 'desk', id?: string, createdAt?: string) {
     const row = {
       ...(id ? { id } : {}),
       user_id: userId,
@@ -33,7 +33,7 @@ export const sUpdatesService = {
   },
 
   // Get all s'updates for today for a user
-  async getTodaySUpdates(userId: string, mode: 'desk' | 'squat' = 'desk') {
+  async getTodaySUpdates(userId: string, mode: 'desk' | 'walk' | 'squat' = 'desk') {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -53,7 +53,7 @@ export const sUpdatesService = {
   },
 
   // Get recent s'updates (last N)
-  async getRecentSUpdates(userId: string, limit: number = 10, mode: 'desk' | 'squat' = 'desk') {
+  async getRecentSUpdates(userId: string, limit: number = 10, mode: 'desk' | 'walk' | 'squat' = 'desk') {
     const { data, error } = await supabase
       .from("s_updates")
       .select("*")
