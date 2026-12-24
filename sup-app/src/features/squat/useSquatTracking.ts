@@ -29,6 +29,8 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState<SquatReading | null>(null);
+  const liveReading = useRef<SquatReading | null>(null);
+  const liveAvailable = useRef(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const sessionRevision = useRef(0);
   const savedCycles = useRef(0);
@@ -91,19 +93,30 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     if (active) cancelCapture();
     if (active && baseline) {
       sessionRevision.current++; savedCycles.current = 0;
-      tracker.current = createSquatTracker(baseline); setReading(null); setSessionError(null);
+      tracker.current = createSquatTracker(baseline); liveReading.current = null; setReading(null); setSessionError(null);
     }
   }, [active, baseline, cancelCapture, sessionKey]);
   const interrupt = useCallback(() => {
     interruptReplay();
     interruptSync();
     packets.current = { top:null,bottom:null,topAt:0,bottomAt:0 };
-    tracker.current?.interrupt(); setAvailable(false);
+    tracker.current?.interrupt(); liveAvailable.current = false; setAvailable(false);
     if (capture.current) {
       capture.current = null; setCapturing(false); setCountdown(0);
       setError('readings interrupted. reconnect both s’pots and retry this step.');
     }
   }, [interruptSync, interruptReplay]);
+  // Calibration needs on-screen guidance; backgrounding must not interrupt a running rep.
+  const background = useCallback(() => {
+    if (capture.current) {
+      capture.current = null; setCapturing(false); setCountdown(0);
+      setError('calibration interrupted. return to the app and retry this step.');
+    }
+  }, []);
+  const refresh = useCallback(() => {
+    if (refs.current.active) setReading(liveReading.current);
+    setAvailable(liveAvailable.current);
+  }, []);
   useEffect(() => {
     const timer = setInterval(() => {
       const p = packets.current;
@@ -112,15 +125,17 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     return () => clearInterval(timer);
   }, [interrupt]);
   const onPacket = useCallback((slot: 'top' | 'bottom', data: ParsedIMU, foreground: boolean) => {
-    if (!foreground) { interrupt(); return; }
     const now = Date.now(), p = packets.current;
-    p[slot] = data; p[slot === 'top' ? 'topAt' : 'bottomAt'] = now;
+    // Timers may be suspended in the background; detect real packet gaps here too.
+    if (p.top && p.bottom && now - Math.min(p.topAt, p.bottomAt) > 1000) interrupt();
+    const current = packets.current;
+    current[slot] = data; current[slot === 'top' ? 'topAt' : 'bottomAt'] = now;
     // Wait for both sensors to advance: combining a new top reading with the
     // previous bottom reading can create a false starting level for a cycle.
-    if (!p.top || !p.bottom || Math.min(p.topAt,p.bottomAt) <= lastEval.current
-      || now - Math.min(p.topAt,p.bottomAt) > 750 || now - lastEval.current < 80) return;
-    lastEval.current = now; setAvailable(true);
-    const top = p.top, bottom = p.bottom, c = capture.current;
+    if (!current.top || !current.bottom || Math.min(current.topAt,current.bottomAt) <= lastEval.current
+      || now - Math.min(current.topAt,current.bottomAt) > 750 || now - lastEval.current < 80) return;
+    lastEval.current = now; liveAvailable.current = true; if (foreground) setAvailable(true);
+    const top = current.top, bottom = current.bottom, c = capture.current;
     if (c) {
       c.samples.push({ top, bottom, at: now });
       const duration = SQUAT_CAPTURE_MS[c.index];
@@ -179,7 +194,8 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     if (refs.current.active && tracker.current) {
       const next = tracker.current.update(top,bottom,now);
       recordReplay(next, now);
-      setReading(next);
+      liveReading.current = next;
+      if (foreground) setReading(next);
       recordCycles(next.cycles);
       syncReading(next.cycles, now);
       // Save completed reps immediately, not only when the user taps End.
@@ -191,6 +207,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
           .then(() => { if (alive.current && refs.current.sessionKey === key) setSessionError(null); })
           .catch(() => { if (alive.current && refs.current.sessionKey === key) setSessionError('could not save this squat session on your phone.'); });
       }
+      return next;
     }
   }, [interrupt, syncReading, recordCycles, recordReplay]);
   const captureStep = useCallback((index = step) => {
@@ -209,6 +226,6 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
   return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,
-    captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt]);
+    captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh }),
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh]);
 }

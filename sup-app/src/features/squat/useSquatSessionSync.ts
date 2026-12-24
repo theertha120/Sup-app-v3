@@ -74,7 +74,7 @@ export function useSquatSessionSync(active: boolean, userId: string | null) {
     const session = running.current;
     if (!session) return;
     const previous = session.lastPacketAt;
-    // Only paired, foreground packets contribute time; gaps are not exercise.
+    // Only continuous paired packets contribute time, including in the background.
     if (previous !== null && now >= previous && now - previous <= 1000) {
       session.snapshot.totalDurationMs += now - previous;
     }

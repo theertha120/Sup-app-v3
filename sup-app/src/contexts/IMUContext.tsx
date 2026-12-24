@@ -434,11 +434,13 @@ export interface IMUContextValue {
 }
 
 export type LiveStatusListener = (update: {
-  /** Which mode the update is for (s'troll adds walking / standing still). s'quat is fed from React state instead. */
+  /** Which mode the update is for. */
   mode: TrackingMode;
   state: DeskPostureState | null;
   /** s'troll only. */
   activity?: WalkActivity;
+  /** s'quat only: completed repetitions from the packet-driven tracker. */
+  squatReps?: number;
   sessionStartTimeMs: number | null;
 }) => void;
 
@@ -650,11 +652,14 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   };
   const [activeMode, setActiveModeState] = useState<TrackingMode | null>(null);
   const squat = useSquatTracking(activeMode === "squat", userId);
-  const { onPacket: onSquatPacket, interrupt: interruptSquat } = squat;
+  const { onPacket: onSquatPacket, interrupt: interruptSquat, background: backgroundSquat, refresh: refreshSquat } = squat;
+  const squatStartedAtRef = useRef<number | null>(null);
   // Mirror for the packet handler, whose closure is captured once at mount.
   const activeModeRef = useRef<TrackingMode | null>(null);
   // `resume`: carry on a s'troll a previous app process was recording.
   const applyMode = useCallback((mode: TrackingMode | null, resume?: ActiveStrollRecord) => {
+    if (mode === 'squat' && activeModeRef.current !== 'squat') squatStartedAtRef.current = Date.now();
+    else if (mode !== 'squat') squatStartedAtRef.current = null;
     if (mode === "walk" && activeModeRef.current !== "walk") {
       const now = Date.now();
       walkSessionRef.current = resume
@@ -839,12 +844,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next: AppStateStatus) => {
       const active = next === "active";
-      if (active && !appActiveRef.current) flushUIFromRefs();
+      if (active && !appActiveRef.current) { flushUIFromRefs(); refreshSquat(); }
       appActiveRef.current = active;
-      if (!active) interruptSquat();
+      if (!active) backgroundSquat();
     });
     return () => sub.remove();
-  }, [flushUIFromRefs, interruptSquat]);
+  }, [flushUIFromRefs, backgroundSquat, refreshSquat]);
 
   // ── Load persisted data on mount ──────────────────────────────────────────
 
@@ -1298,7 +1303,11 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       (slot, dataView) => {
         const parsed = parseIMUPacket(dataView);
         if (!parsed) return;
-        onSquatPacket(slot, parsed, appActiveRef.current);
+        const squatReading = onSquatPacket(slot, parsed, appActiveRef.current);
+        if (squatReading && activeModeRef.current === 'squat') {
+          liveStatusRef.current?.({ mode: 'squat', state: squatReading.form,
+            squatReps: squatReading.cycles.length, sessionStartTimeMs: squatStartedAtRef.current });
+        }
 
         if (slot === "top") {
           topLatestRef.current = parsed;

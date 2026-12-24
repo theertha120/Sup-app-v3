@@ -11,6 +11,7 @@ export function useSquatReplay(active: boolean, userId: string | null) {
   const key = `sup_squat_replay_v1:${userId ?? 'guest'}`;
   const [replay, setReplay] = useState<SquatReplay | null>(null);
   const current = useRef<SquatReplay | null>(null);
+  const revision = useRef(0);
   const lastSample = useRef(0);
   const lastSave = useRef(0);
   const queue = useRef(Promise.resolve());
@@ -21,9 +22,10 @@ export function useSquatReplay(active: boolean, userId: string | null) {
   }, []);
   useEffect(() => {
     let cancelled = false;
+    const beforeLoad = revision.current;
     setReplay(null);
     if (!active) void AsyncStorage.getItem(key).then(raw => {
-      if (cancelled || !raw || current.current) return;
+      if (cancelled || !raw || current.current || revision.current !== beforeLoad) return;
       const value = JSON.parse(raw);
       if (Array.isArray(value.samples)) setReplay(value);
     }).catch(() => {});
@@ -31,11 +33,13 @@ export function useSquatReplay(active: boolean, userId: string | null) {
   }, [key, active]);
   useEffect(() => {
     if (!active) return;
+    revision.current++;
     const now = Date.now();
     const trace: SquatReplay = { startedAt: now, endedAt: now, samples: [] };
     current.current = trace; lastSample.current = 0; lastSave.current = now;
     setReplay(null); save(trace, key);
     return () => {
+      revision.current++;
       trace.endedAt = Date.now();
       save(trace, key);
       if (keyRef.current === key) setReplay({ ...trace, samples: [...trace.samples] });

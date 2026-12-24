@@ -101,7 +101,7 @@ export default function SessionLiveNotification() {
   if (activeMode === "squat") squatStartRef.current ??= Date.now();
   else squatStartRef.current = null;
   const squatStart = squatStartRef.current;
-  // s'quat runs only while the app is open, so its React state is always current.
+  // React state catches up on return; background packets update the refs directly.
   const squatReps = activeMode === "squat" ? squat?.reading?.cycles.length ?? 0 : 0;
   const squatForm = activeMode === "squat" ? squat?.reading?.form ?? null : null;
   const currentMode: TrackingMode = activeMode === "walk" || activeMode === "squat" ? activeMode : "desk";
@@ -113,15 +113,21 @@ export default function SessionLiveNotification() {
   startRef.current = sessionStartTimeMs ?? strollStart ?? squatStart;
   connectedRef.current = bothConnected;
   modeRef.current = currentMode;
-  repsRef.current = squatReps;
+  const displayedSquat = useRef(squat?.reading);
+  const displayedMode = useRef(activeMode);
   if (activeMode === "squat") {
-    stateRef.current = squatForm;
+    if (displayedSquat.current !== squat?.reading || displayedMode.current !== activeMode) {
+      repsRef.current = squatReps;
+      stateRef.current = squatForm;
+    }
   } else if (activeMode === "walk") {
     stateRef.current = walkPosture?.state ?? null;
     activityRef.current = walkPosture?.activity ?? null;
   } else if (posture?.state) {
     stateRef.current = posture.state;
   }
+  displayedSquat.current = squat?.reading;
+  displayedMode.current = activeMode;
 
   const shownKey = useRef<string | null>(null);
   const lastPostedAt = useRef(0);
@@ -162,6 +168,7 @@ export default function SessionLiveNotification() {
       startRef.current = update.sessionStartTimeMs;
       modeRef.current = update.mode ?? "desk";
       activityRef.current = update.activity ?? null;
+      if (update.mode === "squat") repsRef.current = update.squatReps ?? 0;
       maybePost();
     });
     return () => registerLiveStatus(null);
