@@ -294,19 +294,18 @@ export async function sendBackgroundAlert(kind: string, title: string, body: str
   }
 }
 
-// Fixed identifier, so re-arming replaces the pending one instead of stacking.
+// Identifier of the "session saved" notification. Older builds also used it to
+// schedule a "session ended" notification ahead while tracking (no longer done;
+// disarmSessionWatchdog still cancels one left pending).
 const SESSION_WATCHDOG_ID = "sup-session-watchdog";
 
 /**
- * SESSION WATCHDOG ("dead man's switch")
- * Schedules a notification `seconds` from now saying the session stopped.
- * IMUContext re-arms it while s'pot data keeps arriving and disarms it on a
- * deliberate end, so it only ever fires if tracking stopped without the app
- * getting a chance to say so — iOS terminating the app in the background,
- * the phone killing it for memory, a crash, or the data just going silent.
- * Because iOS delivers it, it fires even if the app is no longer running.
+ * SESSION SAVED
+ * Shown right away (also with the app open) when a session the closed app
+ * left running has been ended and saved, with the times it ran. The only
+ * notification about a closed session.
  */
-export async function armSessionWatchdog(seconds: number, title: string, body: string): Promise<void> {
+export async function notifySessionSaved(title: string, body: string): Promise<void> {
   try {
     await Notifications.scheduleNotificationAsync({
       identifier: SESSION_WATCHDOG_ID,
@@ -314,21 +313,15 @@ export async function armSessionWatchdog(seconds: number, title: string, body: s
         title,
         body,
         sound: "default",
-        data: { type: SESSION_ALERT_TYPE, kind: "session-stopped" },
-        ...(Platform.OS === "android" && {
-          channelId: CHANNEL_SESSION_ALERTS,
-          color: "#FF6B6B",
-          autoDismiss: true,
-        }),
+        data: { type: SESSION_ALERT_TYPE, kind: "session-saved" },
+        ...(Platform.OS === "android" && { color: "#FF6B6B", autoDismiss: true }),
       },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-        seconds,
-        repeats: false,
-      },
+      // Deliver immediately. expo-notifications 0.32 reads the Android channel
+      // from the trigger, not the content.
+      trigger: Platform.OS === "android" ? { channelId: CHANNEL_SESSION_ALERTS } : null,
     });
   } catch (error) {
-    console.error("Error arming session watchdog:", error);
+    console.error("Error sending session saved notification:", error);
   }
 }
 

@@ -29,7 +29,7 @@ function validSession(s: SquatSessionSnapshot, userId: string): boolean {
  * `onCompletedSaved` runs once a finished session and its day are saved (used to sync XP).
  */
 export function createSquatOutbox(userId: string, onCompletedSaved?: (session: SquatSessionSnapshot) => void,
-  onInterrupted?: () => void) {
+  onInterrupted?: (sessions: SquatSessionSnapshot[]) => void) {
   const storageKey = `sup_squat_outbox_v1:${userId}`;
   let entries: Record<string, Entry> = {};
   let loading: Promise<void> | null = null;
@@ -49,7 +49,8 @@ export function createSquatOutbox(userId: string, onCompletedSaved?: (session: S
       || !saved.entries.every((entry: Entry) => entry && typeof entry.dirty === 'boolean' && validSession(entry.session, userId))) {
       throw new Error('Invalid saved squat sync queue');
     }
-    if (saved.entries.some((entry: Entry) => !entry.session.completed)) onInterrupted?.();
+    const unfinished = saved.entries.filter((entry: Entry) => !entry.session.completed).map((entry: Entry) => entry.session);
+    if (unfinished.length) onInterrupted?.(unfinished);
     entries = Object.fromEntries(saved.entries.map((entry: Entry) => [entry.session.id, {
       // A previous process cannot still track this session. Close at its last
       // recorded packet, never include time while the app was not running.

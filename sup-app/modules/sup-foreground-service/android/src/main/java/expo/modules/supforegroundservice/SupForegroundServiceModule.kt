@@ -22,6 +22,14 @@ class SupForegroundServiceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SupForegroundService")
 
+    // Sent when the user swipes the app away while tracking (see
+    // PostureTrackingService.onTaskRemoved).
+    Events(APP_CLOSED_EVENT)
+
+    OnCreate {
+      PostureTrackingService.onAppClosed = { sendEvent(APP_CLOSED_EVENT, mapOf<String, Any?>()) }
+    }
+
     // Safe to call repeatedly — a running service just refreshes its
     // notification. Throws (as a JS error) if Android refuses to start a
     // foreground service from the background (Android 12+).
@@ -41,7 +49,10 @@ class SupForegroundServiceModule : Module() {
       }
     }
 
-    OnDestroy { finishKeepAliveTask() }
+    OnDestroy {
+      PostureTrackingService.onAppClosed = null
+      finishKeepAliveTask()
+    }
   }
 
   private fun startKeepAliveTask() {
@@ -69,5 +80,6 @@ class SupForegroundServiceModule : Module() {
   companion object {
     // Registered in JS by modules/sup-foreground-service/index.ts
     private const val KEEP_ALIVE_TASK = "SupTrackingKeepAlive"
+    private const val APP_CLOSED_EVENT = "onAppClosed"
   }
 }

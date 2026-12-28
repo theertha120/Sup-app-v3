@@ -42,23 +42,22 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { AppState, AppStateStatus } from "react-native";
+import { AppState, AppStateStatus, Platform } from "react-native";
 import { BrandAlert, BrandAlertButton } from "../components/ui/BrandAlert";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Device } from "react-native-ble-plx";
 import { bleService, SensorSlot, SensorState } from "../services/BLEService";
 import { useAuth } from "./AuthContext";
-import { useToast } from "./ToastContext";
 import * as postureSync from "../services/posture/postureSyncService";
 import * as strollSync from "../services/posture/strollSyncService";
 import { syncDayXp } from "../services/xp/xpService";
 import { captureError, sentryBreadcrumb } from "../lib/sentry";
-import { startTrackingService, stopTrackingService } from "../../modules/sup-foreground-service";
+import { addAppClosedListener, startTrackingService, stopTrackingService } from "../../modules/sup-foreground-service";
 import {
   sendBackgroundAlert,
   dismissBackgroundAlerts,
-  armSessionWatchdog,
   disarmSessionWatchdog,
+  notifySessionSaved,
 } from "../services/reminder/pushNotificationService";
 import {
   parseIMUPacket,
@@ -125,21 +124,47 @@ const NOTIF_INTERVENTION = "posture-intervention";
 const NOTIF_MOVEMENT     = "movement-nudge";
 const NOTIF_DISCONNECT   = "spot-disconnected"; // suffixed with the slot
 
-// Safety net for tracking that stops without the user ending the session.
-// While packets arrive, a notification is kept scheduled WATCHDOG_S seconds
-// ahead and pushed back every WATCHDOG_REARM_MS. If the app dies (iOS
-// terminating it, a crash) nothing pushes it back, so iOS delivers it. If the
-// app is alive but the data goes quiet for STALL_END_MS with no disconnect
-// event, the session is ended and saved here instead.
+// A session a dead app process left running can be carried on by an iOS
+// background relaunch only within WATCHDOG_S of its last data (watchdogFiresAt,
+// moved forward every WATCHDOG_REARM_MS while data flows). No notification is
+// scheduled for it: the user is told when they reopen the app
+// (notifyRecoveredSession). If the app is alive but the data goes quiet for
+// STALL_END_MS with no disconnect event, the session is ended and saved here.
 const WATCHDOG_S        = 90;
 const WATCHDOG_REARM_MS = 20_000;
 // How often the running session's totals are saved on the phone, so a
-// relaunched app can carry on the same session (see ActiveSessionRecord).
-const SESSION_PERSIST_MS = 5_000;
-const STALL_END_MS      = 75_000;
+// relaunched app ends it (or carries it on) at its true last moment.
+const SESSION_PERSIST_MS = 1_000;
+const STALL_END_MS      = 60_000;
+// After the app is closed from recent apps (Android), how long the tracking
+// service at least stays up so the last saves can reach Supabase.
+const CLOSE_SAVE_GRACE_MS = 5_000;
 const STALL_CHECK_MS    = 5_000;
 const SESSION_STOPPED_TITLE = "your s'ession has ended";
-const SESSION_STOPPED_BODY  = "tracking may have stopped or your s'pots may have disconnected. open s'up to recover your s'ession.";
+// The app is still running but the s'pots went silent: it ends and saves the session itself.
+const SESSION_STALLED_BODY  = "your s'pots stopped sending data, so we ended your s'ession and saved it.";
+/**
+ * True only when iOS launched the app in the background (Bluetooth state
+ * restoration after it terminated the app). Opening the app by tapping it
+ * reports "inactive" (or "unknown") at launch, not "active", so this must not
+ * be read as `currentState !== "active"`. Android never relaunches the app
+ * for the s'pots, so a dead session there is never carried on.
+ */
+const launchedInBackground = () => Platform.OS === "ios" && AppState.currentState === "background";
+
+const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/**
+ * Push notification once a session the closed app left running has been
+ * ended and saved, with the times it ran (it ended at its last save before
+ * the app closed, not when the app was reopened).
+ */
+function notifyRecoveredSession(mode: string, startedAt?: number | null, endedAt?: number | null): void {
+  const span = typeof startedAt === "number" && typeof endedAt === "number"
+    ? ` from ${clockTime(startedAt)} ended at ${clockTime(endedAt)}`
+    : " ended";
+  notifySessionSaved(`your ${mode} has been saved`, `s'up was closed, so your ${mode}${span}. it's been saved.`);
+}
 
 // How long posture must stay out of the alerted state before the s'train
 // notification is cleared — ignores ~10Hz classification flicker at a boundary.
@@ -230,6 +255,29 @@ interface ActiveSessionRecord {
   gapMs: number;
   stateTotals: postureSync.StateTotals;
   interventionFired: boolean;
+}
+
+/**
+ * Final totals of a session a dead app process left behind, from its last
+ * save on the phone: tracked time runs up to that save (savedAt), never to
+ * now. Null for a record from an older build that lacks the totals.
+ */
+function orphanFinal(rec: Partial<ActiveSessionRecord>): { aggregates: postureSync.SessionAggregates; endedAtMs: number } | null {
+  const nums = [rec.startedAt, rec.savedAt, rec.shsSum, rec.shsTicks, rec.minShs, rec.maxCpl,
+    rec.upperSumScoreMs, rec.upperSumMs, rec.gapMs];
+  if (!nums.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+  const r = rec as ActiveSessionRecord;
+  return {
+    endedAtMs: r.savedAt,
+    aggregates: {
+      avgShs: r.shsTicks > 0 ? r.shsSum / r.shsTicks : null,
+      minShs: r.minShs,
+      maxCpl: r.maxCpl,
+      avgInstantScore: r.upperSumMs > 0 ? r.upperSumScoreMs / r.upperSumMs : null,
+      totalDurationMs: Math.max(0, r.savedAt - r.startedAt - r.gapMs),
+      stateTotals: r.stateTotals ?? {},
+    },
+  };
 }
 
 function isResumable(rec: Partial<ActiveSessionRecord> | null): rec is ActiveSessionRecord {
@@ -515,7 +563,6 @@ interface EMAState {
 const IMUContext = createContext<IMUContextValue | null>(null);
 
 export function IMUProvider({ children }: { children: React.ReactNode }) {
-  const { showToast } = useToast();
   const { userId } = useAuth();
   const [topData,    setTopData]    = useState<IMUSensorData>(defaultSensorData);
   const [bottomData, setBottomData] = useState<IMUSensorData>(defaultSensorData);
@@ -596,6 +643,57 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.removeItem(ACTIVE_STROLL_STORAGE_KEY).catch(() => {});
   };
 
+  // A s'troll carried on after a background relaunch that hasn't had a packet
+  // yet. Cleared by the first packet; until then it can still be abandoned.
+  const pendingStrollResumeRef = useRef<ActiveStrollRecord | null>(null);
+  // Final saves of sessions just ended (s'it, s'troll), so closing the app
+  // can keep it running until they've reached Supabase.
+  const endSavesRef = useRef<Promise<unknown>[]>([]);
+
+  // Finishes a s'troll a dead app process left running: completed, with the
+  // totals of its last save on the phone and ended at that save (not now).
+  // Kept on the phone if the save fails, so the next launch retries.
+  const closeOrphanedStroll = async (rec: Partial<ActiveStrollRecord>) => {
+    if (typeof rec.startedAt !== "number") { clearActiveStroll(); return; }
+    const startedAt = rec.startedAt;
+    const uid = rec.userId ?? null;
+    sentryBreadcrumb("closing stroll orphaned by app termination", { strollId: rec.strollId });
+    // No row yet (offline or signed out when it started): create it now.
+    const id = rec.strollId ?? (uid ? await strollSync.startStroll(uid, startedAt) : null);
+    if (!id) { clearActiveStroll(); return; }
+    const saved = await strollSync.endStroll(id, {
+      totalDurationMs: rec.trackedMs ?? 0,
+      walkingMs:       rec.walkingMs ?? 0,
+      standingMs:      rec.standingMs ?? 0,
+      stateTotals:     rec.stateMs ?? {},
+      avgInstantScore: rec.walkingMs ? (rec.scoreSumMs ?? 0) / rec.walkingMs : null,
+    }, rec.savedAt ?? startedAt);
+    if (!saved) {
+      AsyncStorage.setItem(ACTIVE_STROLL_STORAGE_KEY, JSON.stringify({ ...rec, strollId: id, watchdogFiresAt: 0 })).catch(() => {});
+      return;
+    }
+    clearActiveStroll();
+    if (uid) {
+      const dateKey = toLocalDateKey(new Date(startedAt));
+      await strollSync.rebuildStrollDaily(uid, dateKey);
+      await syncDayXp(uid, dateKey);
+    }
+  };
+
+  // A resumed s'troll that never got data: drop it from the screen without
+  // the normal end (which would end it now and show a summary) and close it
+  // at its last save instead.
+  const abandonResumedStroll = (rec: ActiveStrollRecord, disarm = true) => {
+    pendingStrollResumeRef.current = null;
+    if (activeModeRef.current === "walk" && walkSessionRef.current?.startedAt === rec.startedAt) {
+      walkSessionRef.current = null;
+      strollIdRef.current = null;
+      applyMode(null);
+    }
+    if (disarm) disarmSessionWatchdog();
+    closeOrphanedStroll(rec).catch((e) => captureError(e, "stroll-orphan-recover"));
+  };
+
   // Creates the stroll_sessions row if the running s'troll doesn't have one
   // yet. Retried from the snapshot tick (no login yet / offline at start).
   const ensureStrollRow = () => {
@@ -636,14 +734,20 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   // Per packet pair while s'troll runs (also in the background).
   const strollPacket = (top: ParsedIMU, bottom: ParsedIMU) => {
     if (!walkSessionRef.current) return;
+    // A s'troll resumed after a background relaunch only carries on while the
+    // app is still in the background; once the user has opened it, it ended.
+    if (pendingStrollResumeRef.current && AppState.currentState !== "background") {
+      abandonPendingResumes();
+      return;
+    }
     const now = Date.now();
     lastStrollPacketAtRef.current = now;
+    pendingStrollResumeRef.current = null; // data is back: the resumed s'troll carries on
     strollDisconnectedRef.current = false; // both s'pots streaming again
-    // Data is flowing — keep the "session stopped" notification pushed out.
+    // Data is flowing — move the resume window forward.
     if (now - strollWatchdogArmAtRef.current >= WATCHDOG_REARM_MS) {
       strollWatchdogArmAtRef.current   = now;
       strollWatchdogFiresAtRef.current = now + WATCHDOG_S * 1000;
-      armSessionWatchdog(WATCHDOG_S, SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
       persistActiveStroll();
     } else if (now - strollPersistAtRef.current >= SESSION_PERSIST_MS) {
       persistActiveStroll();
@@ -668,12 +772,21 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       sentryBreadcrumb("stroll session ended", { strollId: id });
       const saved = strollSync.endStroll(id, agg);
       if (uid) rebuildAfterStrollSave(uid, ws.startedAt, saved);
-    } else if (strollRowPendingRef.current) {
-      endedStrollRef.current = { startedAt: ws.startedAt, agg };
+      // Only forgotten on the phone once saved as completed (see finalizeSession).
+      const startedAt = ws.startedAt;
+      endSavesRef.current.push(saved.then(async (ok) => {
+        if (!ok) return ok;
+        const raw = await AsyncStorage.getItem(ACTIVE_STROLL_STORAGE_KEY);
+        if (raw && JSON.parse(raw)?.startedAt === startedAt) await AsyncStorage.removeItem(ACTIVE_STROLL_STORAGE_KEY);
+        return ok;
+      }).catch(() => false));
+    } else {
+      if (strollRowPendingRef.current) endedStrollRef.current = { startedAt: ws.startedAt, agg };
+      clearActiveStroll();
     }
     strollIdRef.current = null;
+    pendingStrollResumeRef.current = null;
     disarmSessionWatchdog();
-    clearActiveStroll();
     lastStrollPacketAtRef.current  = null;
     strollDisconnectedRef.current  = false;
     strollWatchdogArmAtRef.current = 0;
@@ -682,7 +795,6 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const squat = useSquatTracking(activeMode === "squat", userId);
   const { onPacket: onSquatPacket, interrupt: interruptSquat, background: backgroundSquat, refresh: refreshSquat } = squat;
   const squatStartedAtRef = useRef<number | null>(null);
-  const squatWatchdogArmAtRef = useRef(0);
   const lastSquatPacketAtRef = useRef<number | null>(null);
   // Mirror for the packet handler, whose closure is captured once at mount.
   const activeModeRef = useRef<TrackingMode | null>(null);
@@ -690,7 +802,6 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const applyMode = useCallback((mode: TrackingMode | null, resume?: ActiveStrollRecord) => {
     if (activeModeRef.current === 'squat' && mode !== 'squat') {
       disarmSessionWatchdog();
-      squatWatchdogArmAtRef.current = 0;
       lastSquatPacketAtRef.current = null;
     }
     if (mode === 'squat' && activeModeRef.current !== 'squat') squatStartedAtRef.current = Date.now();
@@ -728,6 +839,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const [sessionStartTimeMs,   setSessionStartTimeMs]   = useState<number | null>(null);
   // State mirror of sessionEndedRef — drives the Android foreground service
   const [sessionEnded,         setSessionEnded]         = useState(false);
+  // True while the app, closed from recent apps (Android), finishes saving.
+  const [savingOnClose,        setSavingOnClose]        = useState(false);
   const [recoveredDeskSession, setRecoveredDeskSession] = useState<IMUContextValue['recoveredDeskSession']>(null);
   const [shouldNudge,          setShouldNudge]          = useState(false);
   const [activeIntervention,   setActiveIntervention]   = useState<InterventionAlert | null>(null);
@@ -755,15 +868,15 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     const show = () => {
       if (shown || AppState.currentState !== 'active') return;
       shown = true;
-      if (activeModeRef.current === null) disarmSessionWatchdog();
-      showToast("s'quat was interrupted. your session is being recovered.", 'info');
+      const ended = squat.interruptedSession;
+      notifyRecoveredSession("s'quat", ended?.startedAt, ended?.savedAt);
       // Leave the flag visible briefly so the s'quat tab can show the summary.
       clearTimer = setTimeout(squat.clearInterrupted, 3000);
     };
     show();
     const sub = AppState.addEventListener('change', show);
     return () => { sub.remove(); if (clearTimer) clearTimeout(clearTimer); };
-  }, [squat.interrupted, squat.clearInterrupted, showToast]);
+  }, [squat.interrupted, squat.interruptedSession, squat.clearInterrupted]);
 
   // ── Refs ──────────────────────────────────────────────────────────────────
 
@@ -827,7 +940,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   const shoulderPctRef          = useRef<number | null>(null);
   // Whether the app is on screen. All per-packet / per-tick React state
   // updates are skipped while false — see the packet handler.
-  const appActiveRef            = useRef(AppState.currentState === "active");
+  // "inactive"/"unknown" at launch is a normal open by the user, not a background launch.
+  const appActiveRef            = useRef(AppState.currentState !== "background");
   // Last time a packet from BOTH s'pots fed the session, and last time the
   // session watchdog notification was pushed back.
   const lastSessionPacketAtRef  = useRef<number | null>(null);
@@ -940,13 +1054,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     queueSessionStore(() => AsyncStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(rec)));
   }, [queueSessionStore]);
 
-  const clearActiveSession = useCallback(() => {
-    queueSessionStore(() => AsyncStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY));
-  }, [queueSessionStore]);
-
   // A session left by a process that died, and that can't (or didn't) get
-  // resumed. Its data is already in Supabase from the last snapshot — mark it
-  // completed so it counts as a finished session, and rebuild that day.
+  // resumed. Write the phone's last saved totals, end it at that save (not
+  // now) and mark it completed so it counts as a finished session, then
+  // rebuild that day.
   const closeOrphanedRecord = useCallback((rec: Partial<ActiveSessionRecord>) => {
     const sessionId = rec.sessionId;
     if (!sessionId) return;
@@ -956,7 +1067,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     }
     sentryBreadcrumb("closing session orphaned by app termination", { sessionId });
     (async () => {
-      const closed = await postureSync.closeOrphanedSession(sessionId);
+      const final = orphanFinal(rec);
+      const closed = final
+        ? await postureSync.closeOrphanedSession(sessionId, final)
+        : await postureSync.closeOrphanedSession(sessionId);
       if (!closed) return; // keep the record so the next launch retries
       await queueSessionStore(async () => {
         const raw = await AsyncStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -965,10 +1079,29 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       });
       if (rec.userId) {
         const dateKey = toLocalDateKey(new Date(rec.startedAt ?? Date.now()));
-        postureSync.rebuildDailyFromSessions(rec.userId, dateKey);
+        await postureSync.rebuildDailyFromSessions(rec.userId, dateKey);
+        await syncDayXp(rec.userId, dateKey);
       }
     })().catch((e) => captureError(e, "posture-orphan-recover"));
   }, [queueSessionStore]);
+
+  // A session waiting to be carried on after a background relaunch, but the
+  // app is now in the foreground (the user opened it): it ended when the app
+  // closed, so close it at its last save and say so — never carry it on.
+  const abandonPendingResumes = () => {
+    const sit = resumableRef.current;
+    const stroll = pendingStrollResumeRef.current;
+    if (sit) {
+      resumableRef.current = null;
+      closeOrphanedRecord(sit);
+      if (sessionStartTimeRef.current === null && activeModeRef.current === "desk") applyMode(null);
+      notifyRecoveredSession("s'it", sit.startedAt, sit.savedAt);
+    }
+    if (stroll) {
+      abandonResumedStroll(stroll, false);
+      notifyRecoveredSession("s'troll", stroll.startedAt, stroll.savedAt);
+    }
+  };
 
   // Creates the Supabase row for the running session if it doesn't have one
   // yet. Retried from the snapshot tick, since on a background relaunch the
@@ -1053,15 +1186,21 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         console.warn("[IMUContext] Failed to load walk baseline:", e);
       }
 
+      // Older builds scheduled a "session ended" notification ahead while
+      // tracking; drop one still pending, it's no longer used.
+      disarmSessionWatchdog();
+
       // A session still saved here belongs to an app process that died
       // mid-session (iOS terminated it, a crash).
       try {
         const raw = await AsyncStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
         const rec: Partial<ActiveSessionRecord> | null = raw ? JSON.parse(raw) : null;
         if (rec?.sessionId) {
-          if (isResumable(rec) && !appActiveRef.current) {
-            // Resumed by the first packet if the s'pots are back in time;
-            // past that point the user has been told it ended, so close it.
+          if (isResumable(rec) && launchedInBackground()) {
+            // A background relaunch (Bluetooth state restoration): resumed by
+            // the first packet if the s'pots are back in time; past that point
+            // the user has been told it ended, so close it. Opening the app
+            // first closes it too (see abandonPendingResumes).
             resumableRef.current = rec;
             // It was an s'it session, so s'it is the mode to carry on with.
             applyMode("desk");
@@ -1073,9 +1212,10 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
               if (sessionStartTimeRef.current === null && activeModeRef.current === "desk") applyMode(null);
             }, Math.max(0, rec.watchdogFiresAt - Date.now()));
           } else {
-            disarmSessionWatchdog();
             closeOrphanedRecord(rec);
-            if (appActiveRef.current) showToast("s'it was interrupted. your session is being recovered.", 'info');
+            // Replaces the "session ended" notification (cancels it if still pending).
+            if (!launchedInBackground()) notifyRecoveredSession("s'it", rec.startedAt, rec.savedAt);
+            else disarmSessionWatchdog();
           }
         }
       } catch (e) {
@@ -1083,36 +1223,25 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Same for a s'troll left running by a previous app process: carry it on
-      // if we're back before its "session ended" notification, else close it
-      // with what was saved (ending at the last save, not now).
+      // after a background relaunch that's back before its "session ended"
+      // notification, else close it with what was saved (ending at the last
+      // save, not now).
       try {
         const raw = await AsyncStorage.getItem(ACTIVE_STROLL_STORAGE_KEY);
         const rec: Partial<ActiveStrollRecord> | null = raw ? JSON.parse(raw) : null;
-        if (rec && isResumableStroll(rec) && activeModeRef.current === null) {
+        if (rec && isResumableStroll(rec) && launchedInBackground() && activeModeRef.current === null) {
           applyMode("walk", rec);
+          pendingStrollResumeRef.current = rec;
           sentryBreadcrumb("stroll resumed after relaunch", { strollId: rec.strollId });
           setTimeout(() => {
             // No s'pot data since relaunch — the user's been told it ended, so end it.
-            if (activeModeRef.current === "walk" && walkSessionRef.current?.startedAt === rec.startedAt
-                && lastStrollPacketAtRef.current === null) {
-              applyMode(null);
-            }
+            if (pendingStrollResumeRef.current === rec) abandonResumedStroll(rec);
           }, Math.max(0, rec.watchdogFiresAt - Date.now()));
         } else if (rec) {
-          AsyncStorage.removeItem(ACTIVE_STROLL_STORAGE_KEY).catch(() => {});
-          if (rec.strollId && typeof rec.startedAt === "number") {
-            await strollSync.endStroll(rec.strollId, {
-              totalDurationMs: rec.trackedMs ?? 0,
-              walkingMs:       rec.walkingMs ?? 0,
-              standingMs:      rec.standingMs ?? 0,
-              stateTotals:     rec.stateMs ?? {},
-              avgInstantScore: rec.walkingMs ? (rec.scoreSumMs ?? 0) / rec.walkingMs : null,
-            }, rec.savedAt ?? rec.startedAt);
-            if (rec.userId) {
-              const uid = rec.userId, dateKey = toLocalDateKey(new Date(rec.startedAt));
-              void strollSync.rebuildStrollDaily(uid, dateKey).then(() => syncDayXp(uid, dateKey));
-            }
-          }
+          if (!launchedInBackground() && typeof rec.startedAt === "number") {
+            notifyRecoveredSession("s'troll", rec.startedAt, rec.savedAt ?? rec.startedAt);
+          } else disarmSessionWatchdog();
+          await closeOrphanedStroll(rec);
         }
       } catch (e) {
         captureError(e, "stroll-orphan-recover");
@@ -1120,7 +1249,17 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
       bootReadyRef.current = true;
     })();
-  }, [resetPostureStability, closeOrphanedRecord, applyMode, showToast]);
+  }, [resetPostureStability, closeOrphanedRecord, applyMode]);
+
+  // The user opened the app while a session from a dead process was still
+  // waiting to be carried on (background relaunch, no s'pot data yet): it
+  // ended when the app closed, so close it now, at its last save, and say so.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next: AppStateStatus) => {
+      if (next === "active") abandonPendingResumes();
+    });
+    return () => sub.remove();
+  }, [closeOrphanedRecord, applyMode]);
 
   // ── SHS + CPL accumulation — ticks every second ───────────────────────────
   //
@@ -1291,8 +1430,17 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     const todayDK = toLocalDateKey(new Date(sessionStartTimeRef.current ?? Date.now()));
     const uid     = userIdRef.current;
 
-    postureSync.endSession(sessionId, computeSessionAggregates());
-    clearActiveSession();
+    // The phone's record of the running session is only removed once the
+    // completed save has reached Supabase: if the app dies first (closed
+    // right now), the next launch still finds it and completes the session.
+    const save = postureSync.endSession(sessionId, computeSessionAggregates()).then((saved) => {
+      if (saved) void queueSessionStore(async () => {
+        const raw = await AsyncStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+        if (raw && JSON.parse(raw)?.sessionId === sessionId) await AsyncStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      });
+      return saved;
+    });
+    endSavesRef.current.push(save);
 
     sessionIdRef.current          = null;
     sessionStateTotalsRef.current = {};
@@ -1306,7 +1454,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         void postureSync.rebuildDailyFromSessions(uid, todayDK).then(() => syncDayXp(uid, todayDK));
       }, 5000);
     }
-  }, [computeSessionAggregates, clearActiveSession]);
+  }, [computeSessionAggregates, queueSessionStore]);
 
   const snapshotCurrentSession = useCallback(() => {
     lastSnapshotAtRef.current = Date.now();
@@ -1352,10 +1500,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         sentryBreadcrumb("app backgrounded — flushing session snapshot", { sessionId: sessionIdRef.current });
         snapshotCurrentSession();
         snapshotStroll();
+        // Also on the phone, so an app closed right now ends at this moment.
+        persistActiveSession();
       }
     });
     return () => sub.remove();
-  }, [snapshotCurrentSession]);
+  }, [snapshotCurrentSession, persistActiveSession]);
 
   // ── BLE callbacks ─────────────────────────────────────────────────────────
 
@@ -1368,10 +1518,6 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
         if (squatReading && activeModeRef.current === 'squat') {
           const now = Date.now();
           lastSquatPacketAtRef.current = now;
-          if (now - squatWatchdogArmAtRef.current >= WATCHDOG_REARM_MS) {
-            squatWatchdogArmAtRef.current = now;
-            armSessionWatchdog(WATCHDOG_S, SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
-          }
           liveStatusRef.current?.({ mode: 'squat', state: squatReading.form,
             squatReps: squatReading.cycles.length, sessionStartTimeMs: squatStartedAtRef.current });
         }
@@ -1433,6 +1579,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
 
         // First packet of a session: carry on the one a previous app process
         // was recording if it's still resumable, otherwise start a new one.
+        // Only while the app is still in the background: an app the user has
+        // opened (even if the "active" event was missed) ends it instead.
+        if (sessionStartTimeRef.current === null && resumableRef.current && AppState.currentState !== "background") {
+          abandonPendingResumes();
+          return;
+        }
         const resumable = sessionStartTimeRef.current === null ? resumableRef.current : null;
         if (resumable) resumableRef.current = null;
         if (resumable && isResumable(resumable)) {
@@ -1477,13 +1629,12 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
           ensureSessionRow();
         }
 
-        // Data is flowing — keep the "session stopped" notification pushed out.
+        // Data is flowing — move the resume window forward.
         const pktAt = Date.now();
         lastSessionPacketAtRef.current = pktAt;
         if (pktAt - lastWatchdogArmAtRef.current >= WATCHDOG_REARM_MS) {
           lastWatchdogArmAtRef.current = pktAt;
           watchdogFiresAtRef.current   = pktAt + WATCHDOG_S * 1000;
-          armSessionWatchdog(WATCHDOG_S, SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
           persistActiveSession();
         } else if (pktAt - lastPersistAtRef.current >= SESSION_PERSIST_MS) {
           persistActiveSession();
@@ -1682,7 +1833,7 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
             strollDisconnectedRef.current = true;
           }
           const label = slot === "top" ? "top" : "bottom";
-          if (isSquat) { disarmSessionWatchdog(); squatWatchdogArmAtRef.current = 0; }
+          if (isSquat) disarmSessionWatchdog();
           const title = `${label} s'pot disconnected`;
           const message = `tracking is paused. reconnect the s'pot to carry on, or end your ${modeName}.`;
           sendBackgroundAlert(`${NOTIF_DISCONNECT}-${slot}`, title, message);
@@ -2089,6 +2240,30 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
     setPosture(null);
   }, [endCurrentSession]);
 
+  // Android: the user swiped s'up away mid-session. The tracking service keeps
+  // the app running, so end and save the session now (it ends at this
+  // moment), let go of the s'pots, and tell the user with a push notification.
+  useEffect(() => addAppClosedListener(() => {
+    const mode = activeModeRef.current;
+    const running =
+      mode === "desk" && sessionStartTimeRef.current !== null ? { name: "s'it", startedAt: sessionStartTimeRef.current }
+      : mode === "walk" && walkSessionRef.current ? { name: "s'troll", startedAt: walkSessionRef.current.startedAt }
+      : mode === "squat" && squatStartedAtRef.current !== null ? { name: "s'quat", startedAt: squatStartedAtRef.current }
+      : null;
+    sentryBreadcrumb("app closed from recent apps", { mode });
+    const endedAt = Date.now();
+    // Keeps the tracking service (and so the app) running until the final
+    // saves reach Supabase: Android may end the app soon after it stops.
+    setSavingOnClose(true);
+    endSavesRef.current = [];
+    void disconnectAll();
+    const saves = endSavesRef.current;
+    // s'quat saves from its own queue on the next render; give it a moment too.
+    const squatGrace = new Promise((resolve) => setTimeout(resolve, CLOSE_SAVE_GRACE_MS));
+    void Promise.allSettled([...saves, squatGrace]).then(() => setSavingOnClose(false));
+    if (running) notifyRecoveredSession(running.name, running.startedAt, endedAt);
+  }), [disconnectAll]);
+
   // Ends the session without touching BLE. Packets are suppressed by
   // sessionEndedRef, so also clear live posture state to stop the SHS/CPL
   // ticker and the UI from running on stale data.
@@ -2107,8 +2282,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       const last = lastSquatPacketAtRef.current;
       if (activeModeRef.current !== 'squat' || last === null || Date.now() - last < STALL_END_MS) return;
       applyMode(null);
-      sendBackgroundAlert('session-stopped', SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
-      if (appActiveRef.current) setBrandAlert({ title: SESSION_STOPPED_TITLE, message: SESSION_STOPPED_BODY,
+      sendBackgroundAlert('session-stopped', SESSION_STOPPED_TITLE, SESSION_STALLED_BODY);
+      if (appActiveRef.current) setBrandAlert({ title: SESSION_STOPPED_TITLE, message: SESSION_STALLED_BODY,
         buttons: [{ text: 'ok' }] });
     }, STALL_CHECK_MS);
     return () => clearInterval(id);
@@ -2129,9 +2304,9 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       ) return;
       sentryBreadcrumb("s'pot data stalled — ending s'troll", { strollId: strollIdRef.current });
       applyMode(null);
-      sendBackgroundAlert("session-stopped", SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
+      sendBackgroundAlert("session-stopped", SESSION_STOPPED_TITLE, SESSION_STALLED_BODY);
       if (appActiveRef.current) {
-        setBrandAlert({ title: SESSION_STOPPED_TITLE, message: SESSION_STOPPED_BODY, buttons: [{ text: "ok" }] });
+        setBrandAlert({ title: SESSION_STOPPED_TITLE, message: SESSION_STALLED_BODY, buttons: [{ text: "ok" }] });
       }
     }, STALL_CHECK_MS);
     return () => clearInterval(id);
@@ -2149,11 +2324,11 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
       ) return;
       sentryBreadcrumb("s'pot data stalled — ending session", { sessionId: sessionIdRef.current });
       endSessionKeepConnected();
-      sendBackgroundAlert("session-stopped", SESSION_STOPPED_TITLE, SESSION_STOPPED_BODY);
+      sendBackgroundAlert("session-stopped", SESSION_STOPPED_TITLE, SESSION_STALLED_BODY);
       if (appActiveRef.current) {
         setBrandAlert({
           title: SESSION_STOPPED_TITLE,
-          message: SESSION_STOPPED_BODY,
+          message: SESSION_STALLED_BODY,
           buttons: [{ text: "ok" }],
         });
       }
@@ -2316,7 +2491,8 @@ export function IMUProvider({ children }: { children: React.ReactNode }) {
   // user starts s'it, s'troll or s'quat (in the foreground, which iOS requires to start
   // a Live Activity), stays up through an unexpected drop the user may still
   // reconnect through (still running), and stops when the mode ends.
-  const trackingActive = sessionStartTimeMs !== null
+  const trackingActive = savingOnClose
+    || sessionStartTimeMs !== null
     || (bothConnected && !sessionEnded && activeMode === "desk")
     || activeMode === "walk"
     || activeMode === "squat";
