@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { fakeAsyncStorage, flush, imuPacket } from './helpers/harness.mjs';
 import { setupImu } from './helpers/imuProvider.mjs';
 
+const clockTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
 const SEC = 1000;
 
 // Walk calibration: standing barely moves the bottom s'pot, walking shakes it
@@ -150,7 +152,7 @@ test('s\'troll keeps the tracking service / live activity running', async () => 
   assert.deepEqual(s.calls.tracking.at(-1), ['stop']);
 });
 
-test('a relaunch carries on the same s\'troll with its totals', async () => {
+test('a background relaunch carries on the same s\'troll with its totals', async () => {
   const storage = calibratedStorage();
   const first = await strolling(storage);
   walk(first, 25 * SEC);
@@ -158,8 +160,8 @@ test('a relaunch carries on the same s\'troll with its totals', async () => {
   const walkedBefore = JSON.parse(storage.store.get('sup_active_stroll_v1')).walkingMs;
   assert.ok(walkedBefore > 0);
 
-  // The app is killed and relaunched (same phone storage).
-  const second = setupImu({ autoDesk: false, storage });
+  // iOS killed the app and Bluetooth relaunched it in the background (same phone storage).
+  const second = setupImu({ autoDesk: false, storage, appState: 'background' });
   second.clock.set(first.clock.Date.now());
   await flush();
   second.rerender();
@@ -194,6 +196,69 @@ test('a relaunch after the "session ended" notification closes the s\'troll at i
   assert.equal(storage.store.has('sup_active_stroll_v1'), false);
 });
 
+test('closing the app mid-s\'troll and reopening it ends the s\'troll at its last save, even before the notification', async () => {
+  const storage = calibratedStorage();
+  const first = await strolling(storage);
+  walk(first, 25 * SEC);
+  await flush();
+  const rec = JSON.parse(storage.store.get('sup_active_stroll_v1'));
+
+  // The user closes the app and opens it again 10s later (well before the watchdog).
+  const second = setupImu({ autoDesk: false, storage });
+  second.clock.set(rec.savedAt + 10 * SEC);
+  await flush();
+  second.rerender();
+  assert.equal(second.ctx().activeMode, null, 'not carried on');
+  assert.equal(second.calls.strollStart.length, 0, 'no new row');
+  assert.equal(second.calls.strollEnd.length, 1);
+  assert.equal(second.calls.strollEnd[0].id, 'stroll-1');
+  assert.equal(second.calls.strollEnd[0].endedAt, rec.savedAt, 'ends at the last save, not now');
+  assert.equal(second.calls.strollEnd[0].agg.totalDurationMs, rec.trackedMs);
+  assert.deepEqual(second.calls.strollRebuild, [['user-1', '2026-11-13']]);
+  assert.ok(second.calls.xp.some(([uid, day]) => uid === 'user-1' && day === '2026-11-13'));
+  assert.deepEqual(second.calls.toasts, []);
+  assert.equal(second.calls.saved.length, 1, 'one push notification, replacing the pending "session ended" one');
+  assert.equal(second.calls.saved[0].title, "your s'troll has been saved");
+  assert.match(second.calls.saved[0].body, new RegExp(`from ${clockTime(rec.startedAt)} ended at ${clockTime(rec.savedAt)}`));
+  assert.equal(storage.store.has('sup_active_stroll_v1'), false);
+});
+
+test('opening the app after a background relaunch with no s\'pot data ends the s\'troll at its last save', async () => {
+  const storage = calibratedStorage();
+  const first = await strolling(storage);
+  walk(first, 25 * SEC);
+  await flush();
+  const rec = JSON.parse(storage.store.get('sup_active_stroll_v1'));
+
+  const second = setupImu({ autoDesk: false, storage, appState: 'background' });
+  second.clock.set(rec.savedAt + 10 * SEC);
+  await flush();
+  second.rerender();
+  assert.equal(second.ctx().activeMode, 'walk', 'waiting for the s\'pots in the background');
+
+  second.active();
+  await flush();
+  second.rerender();
+  assert.equal(second.ctx().activeMode, null);
+  assert.equal(second.calls.strollEnd.length, 1, 'ended once, not also by the normal end');
+  assert.equal(second.calls.strollEnd[0].endedAt, rec.savedAt);
+  assert.equal(second.calls.saved.length, 1);
+  assert.match(second.calls.saved[0].body, new RegExp(`ended at ${clockTime(rec.savedAt)}`));
+});
+
+test('a s\'troll whose row was never created is still saved when it is recovered', async () => {
+  const now = new Date(2026, 10, 13, 9, 0).getTime();
+  const storage = calibratedStorage();
+  storage.store.set('sup_active_stroll_v1', JSON.stringify({ strollId: null, userId: 'user-1',
+    startedAt: now - 60 * SEC, savedAt: now - 5 * SEC, watchdogFiresAt: now - SEC,
+    trackedMs: 55 * SEC, walkingMs: 50 * SEC, standingMs: 5 * SEC, stateMs: { upright: 50 * SEC }, scoreSumMs: 0 }));
+  const s = setupImu({ autoDesk: false, storage });
+  await flush();
+  assert.equal(s.calls.strollStart.length, 1);
+  assert.equal(s.calls.strollStart[0].startedAt, now - 60 * SEC, 'row starts when the s\'troll did');
+  assert.equal(s.calls.strollEnd[0].endedAt, now - 5 * SEC);
+});
+
 test('s\'pot data stopping with no disconnect event ends and saves the s\'troll', async () => {
   const s = await strolling();
   walk(s, 10 * SEC);
@@ -204,6 +269,20 @@ test('s\'pot data stopping with no disconnect event ends and saves the s\'troll'
   assert.equal(s.ctx().activeMode, null);
   assert.equal(s.calls.strollEnd.length, 1);
   assert.ok(s.calls.alerts.some((a) => a.kind === 'session-stopped'));
+});
+
+test('a s\'pot data stall ends the s\'troll with one notification, and nothing is ever scheduled ahead', async () => {
+  const s = await strolling();
+  walk(s, 30 * SEC);
+  await flush();
+  s.clock.advance(66 * SEC);
+  s.rerender();
+  await flush();
+  assert.equal(s.ctx().activeMode, null, 'ended by the stall check');
+  assert.equal(s.calls.watchdog.filter(([action]) => action === 'arm').length, 0, 'no "app closed" notification scheduled');
+  const stopped = s.calls.alerts.filter((a) => a.kind === 'session-stopped');
+  assert.equal(stopped.length, 1);
+  assert.match(stopped[0].body, /stopped sending data, so we ended your s'ession and saved it/);
 });
 
 test('an unexpected drop mid-s\'troll saves it and asks to reconnect or end', async () => {

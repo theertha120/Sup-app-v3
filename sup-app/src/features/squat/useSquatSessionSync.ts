@@ -15,9 +15,15 @@ interface RunningSession {
 
 export function useSquatSessionSync(active: boolean, userId: string | null) {
   const [interrupted, setInterrupted] = useState(false);
+  // The latest s'quat the closed app left running: it ends at its last save (savedAt).
+  const [interruptedSession, setInterruptedSession] = useState<{ startedAt: number; savedAt: number } | null>(null);
   // A finished s'quat's time counts towards that day's XP once its day row is saved.
   const outbox = useMemo(() => userId
-    ? createSquatOutbox(userId, (session) => { void syncDayXp(session.userId, session.date); }, () => setInterrupted(true))
+    ? createSquatOutbox(userId, (session) => { void syncDayXp(session.userId, session.date); }, (sessions) => {
+      const latest = sessions.reduce((a, b) => (b.savedAt > a.savedAt ? b : a));
+      setInterruptedSession({ startedAt: latest.startedAt, savedAt: latest.savedAt });
+      setInterrupted(true);
+    })
     : null, [userId]);
   const running = useRef<RunningSession | null>(null);
   const currentOutbox = useRef(outbox); currentOutbox.current = outbox;
@@ -90,7 +96,8 @@ export function useSquatSessionSync(active: boolean, userId: string | null) {
       }
     }
     const sync = newRep || now - session.syncedAt >= 20_000;
-    if (sync || now - session.persistedAt >= 5000) save(session, sync);
+    // Saved on the phone every second, so a closed app's s'quat ends at its true last moment.
+    if (sync || now - session.persistedAt >= 1000) save(session, sync);
   }, [save]);
   const interrupt = useCallback(() => {
     const session = running.current;
@@ -98,6 +105,6 @@ export function useSquatSessionSync(active: boolean, userId: string | null) {
     session.lastPacketAt = null;
     save(session, true);
   }, [save]);
-  const clearInterrupted = useCallback(() => setInterrupted(false), []);
-  return { onReading, interrupt, syncError, interrupted, clearInterrupted };
+  const clearInterrupted = useCallback(() => { setInterrupted(false); setInterruptedSession(null); }, []);
+  return { onReading, interrupt, syncError, interrupted, interruptedSession, clearInterrupted };
 }

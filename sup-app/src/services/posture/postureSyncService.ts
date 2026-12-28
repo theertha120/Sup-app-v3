@@ -148,11 +148,12 @@ export async function startSession(userId: string | null, startedAtMs: number = 
   }
 }
 
+/** True once the session is saved as completed. */
 export async function endSession(
   sessionId: string | null,
   aggregates: SessionAggregates
-): Promise<void> {
-  if (!sessionId) return;
+): Promise<boolean> {
+  if (!sessionId) return false;
   try {
     const { error } = await supabase
       .from("posture_sessions")
@@ -171,10 +172,13 @@ export async function endSession(
     if (error) {
       console.warn("[postureSync] endSession failed", error);
       captureError(error, "posture-session-end", { sessionId });
+      return false;
     }
+    return true;
   } catch (e) {
     console.warn("[postureSync] endSession threw", e);
     captureError(e, "posture-session-end", { sessionId });
+    return false;
   }
 }
 
@@ -197,7 +201,9 @@ export async function snapshotSession(
         total_duration_ms: Math.round(aggregates.totalDurationMs),
         state_totals: aggregates.stateTotals ? fillStateTotals(aggregates.stateTotals) : null,
       })
-      .eq("id", sessionId);
+      .eq("id", sessionId)
+      // A snapshot that lands after the final save must not undo it.
+      .eq("is_completed_session", false);
 
     if (error) {
       console.warn("[postureSync] snapshotSession failed", error);
@@ -210,16 +216,30 @@ export async function snapshotSession(
 }
 
 /**
- * Marks a session the app never got to end as completed, keeping the totals
- * from its last snapshot (ended_at is the last snapshot time, so the
- * duration stays honest). Used on launch for a session that was still
- * running when the previous app process died.
+ * Marks a session the app never got to end as completed. Used on launch for a
+ * session that was still running when the previous app process died.
+ * `final` is the phone's last saved copy (newer than the last 20s snapshot):
+ * its totals are written and ended_at is its save time, never "now", so the
+ * time the app wasn't running isn't counted. Without it the totals and
+ * ended_at of the last snapshot are kept.
  */
-export async function closeOrphanedSession(sessionId: string): Promise<boolean> {
+export async function closeOrphanedSession(
+  sessionId: string,
+  final?: { aggregates: SessionAggregates; endedAtMs: number }
+): Promise<boolean> {
   try {
     const { error } = await supabase
       .from("posture_sessions")
-      .update({ is_completed_session: true })
+      .update(final ? {
+        is_completed_session: true,
+        ended_at: toIso(final.endedAtMs),
+        avg_shs: final.aggregates.avgShs ?? null,
+        min_shs: final.aggregates.minShs ?? null,
+        max_cpl: final.aggregates.maxCpl ?? null,
+        avg_instant_score: final.aggregates.avgInstantScore ?? null,
+        total_duration_ms: Math.round(final.aggregates.totalDurationMs),
+        state_totals: final.aggregates.stateTotals ? fillStateTotals(final.aggregates.stateTotals) : null,
+      } : { is_completed_session: true })
       .eq("id", sessionId)
       .eq("is_completed_session", false);
     if (error) {

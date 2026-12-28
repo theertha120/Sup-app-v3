@@ -6,11 +6,15 @@ import { fakeAsyncStorage, fakeClock, imuPacket, loadTs, miniReact, quietConsole
 // `autoDesk`: connecting a s'pot also picks s'it, like a user tapping "start s'it"
 // straight after connecting — the setup every pre-mode-picker test assumes.
 // Pass false to test mode selection itself.
-export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), autoDesk = true } = {}) {
+// `appState`: 'background' launches the provider like a Bluetooth relaunch
+// with the app not on screen.
+// `endFails`: the completed save of a s'it session doesn't reach Supabase.
+export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), autoDesk = true, appState = 'active', platform = 'ios', endFails = false } = {}) {
+  const opts = { endFails };
   const clock = fakeClock(new Date(2026, 10, 13, 9, 0).getTime());
   const { react, mount } = miniReact();
   const calls = { start: [], end: [], snapshot: [], rebuild: [], xp: [], alerts: [], dismissed: [], cancelReconnect: [], confirmReconnect: [],
-    tracking: [], watchdog: [], orphaned: [], toasts: [],
+    tracking: [], watchdog: [], orphaned: [], orphanFinal: [], toasts: [], saved: [],
     strollStart: [], strollSnapshot: [], strollEnd: [], strollRebuild: [], squatSave: [], squatRebuild: [] };
   let strollSeq = 0;
   let sessionSeq = 0;
@@ -29,10 +33,10 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
   };
   const postureSync = {
     startSession: async (uid) => { calls.start.push(uid); return `sess-${++sessionSeq}`; },
-    endSession: async (id, agg) => { calls.end.push({ id, agg: structuredClone(agg) }); },
+    endSession: async (id, agg) => { calls.end.push({ id, agg: structuredClone(agg) }); return !opts.endFails; },
     snapshotSession: async (id, agg) => { calls.snapshot.push({ id, agg: structuredClone(agg) }); },
     rebuildDailyFromSessions: async (uid, dateKey) => { calls.rebuild.push([uid, dateKey]); },
-    closeOrphanedSession: async (id) => { calls.orphaned.push(id); return true; },
+    closeOrphanedSession: async (id, final) => { calls.orphaned.push(id); calls.orphanFinal.push(final ? structuredClone(final) : null); return true; },
   };
   const strollSync = {
     startStroll: async (uid, startedAt) => { calls.strollStart.push({ uid, startedAt }); return uid ? `stroll-${++strollSeq}` : null; },
@@ -41,10 +45,12 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
     rebuildStrollDaily: async (uid, dateKey) => { calls.strollRebuild.push([uid, dateKey]); },
   };
   const appStateListeners = new Set();
+  const appClosedListeners = new Set();
+  const AppState = { currentState: appState, addEventListener: (_e, cb) => { appStateListeners.add(cb); return { remove() { appStateListeners.delete(cb); } }; } };
   const mod = loadTs('src/contexts/IMUContext.tsx', {
     mocks: {
       react,
-      'react-native': { AppState: { currentState: 'active', addEventListener: (_e, cb) => { appStateListeners.add(cb); return { remove() { appStateListeners.delete(cb); } }; } } },
+      'react-native': { AppState, Platform: { OS: platform } },
       '../components/ui/BrandAlert': { BrandAlert: 'BrandAlert' },
       '@react-native-async-storage/async-storage': storage,
       'react-native-ble-plx': {},
@@ -67,12 +73,14 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
       '../../modules/sup-foreground-service': {
         startTrackingService: (...args) => { calls.tracking.push(['start', ...args]); },
         stopTrackingService: () => { calls.tracking.push(['stop']); },
+        addAppClosedListener: (cb) => { appClosedListeners.add(cb); return () => appClosedListeners.delete(cb); },
       },
       '../services/reminder/pushNotificationService': {
         sendBackgroundAlert: async (kind, title, body) => { calls.alerts.push({ kind, title, body }); },
         dismissBackgroundAlerts: async (kind) => { calls.dismissed.push(kind); },
         armSessionWatchdog: async (...args) => { calls.watchdog.push(['arm', ...args]); },
         disarmSessionWatchdog: async () => { calls.watchdog.push(['disarm']); },
+        notifySessionSaved: async (title, body) => { calls.saved.push({ title, body }); },
       },
     },
     globals: {
@@ -105,6 +113,11 @@ export function setupImu({ userId = 'user-1', storage = fakeAsyncStorage(), auto
   };
 
   return { mod, ctx, alert, rerender, clock, calls, storage, onData, onUnexpected, connected, dropped, packets, stream,
-    background: () => { for (const listener of [...appStateListeners]) listener('background'); }, active: () => { for (const listener of [...appStateListeners]) listener('active'); } };
+    // Android: the user swiped the app away from recent apps.
+    // App state changes without an event (an event the app missed).
+    setAppState: (state) => { AppState.currentState = state; },
+    appClosed: () => { for (const listener of [...appClosedListeners]) listener(); },
+    background: () => { AppState.currentState = 'background'; for (const listener of [...appStateListeners]) listener('background'); },
+    active: () => { AppState.currentState = 'active'; for (const listener of [...appStateListeners]) listener('active'); } };
 }
 

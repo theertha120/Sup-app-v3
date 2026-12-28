@@ -18,6 +18,8 @@ interface SupForegroundServiceNative {
   // Android takes (title, body); iOS also takes the session start for its live timer.
   start(title: string, body: string, startedAtMs?: number | null): void;
   stop(): void;
+  // Android only: the "onAppClosed" event (the user swiped the app away while tracking).
+  addListener?(event: "onAppClosed", listener: () => void): { remove(): void };
 }
 
 const native =
@@ -40,6 +42,18 @@ if (native && Platform.OS === "android") {
 export function startTrackingService(title: string, body: string, startedAtMs: number | null = null): void {
   if (Platform.OS === "ios") native?.start(title, body, startedAtMs);
   else native?.start(title, body);
+}
+
+/**
+ * Android: calls `listener` when the user swipes the app away from recent apps
+ * while tracking. The foreground service keeps the process running, so the
+ * session would otherwise carry on with the app closed. iOS ends the process
+ * instead (the next launch recovers the session), so this never fires there.
+ */
+export function addAppClosedListener(listener: () => void): () => void {
+  if (Platform.OS !== "android" || !native?.addListener) return () => {};
+  const sub = native.addListener("onAppClosed", listener);
+  return () => sub.remove();
 }
 
 /** Stops the Android service (removing its notification) / ends the iOS Live Activity. */

@@ -19,7 +19,7 @@ const STORAGE_KEY = 'sup_squat_baseline_v2';
 
 export function useSquatTracking(active: boolean, userId: string | null = null) {
   const { replay, record: recordReplay, interrupt: interruptReplay } = useSquatReplay(active, userId);
-  const { onReading: syncReading, interrupt: interruptSync, syncError, interrupted, clearInterrupted } = useSquatSessionSync(active, userId);
+  const { onReading: syncReading, interrupt: interruptSync, syncError, interrupted, interruptedSession, clearInterrupted } = useSquatSessionSync(active, userId);
   const sessionKey = `sup_squat_last_session_v1:${userId ?? 'guest'}`;
   const [baseline, setBaseline] = useState<SquatBaseline | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -225,7 +225,7 @@ export function useSquatTracking(active: boolean, userId: string | null = null) 
     setCaptures(empty); setStep(0);
   }, [cancelCapture]);
   const complete = captures.every(Boolean);
-  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,interrupted,clearInterrupted,coachSummary,recordUpdate,replay,
+  return useMemo(() => ({ baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,interrupted,interruptedSession,clearInterrupted,coachSummary,recordUpdate,replay,
     captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh }),
-  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,interrupted,clearInterrupted,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh]);
+  [baseline,loaded,step,captures,complete,capturing,countdown,error,reading,available,sessionError,syncError,interrupted,interruptedSession,clearInterrupted,coachSummary,recordUpdate,replay,captureStep,selectStep,cancelCapture,restartCalibration,onPacket,interrupt,background,refresh]);
 }

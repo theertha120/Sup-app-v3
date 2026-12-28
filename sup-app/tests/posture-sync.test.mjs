@@ -65,6 +65,20 @@ test('snapshotSession saves progress but never marks the session completed', asy
   assert.equal(row.total_duration_ms, 600_001);
 });
 
+test('a snapshot landing after the final save cannot mark the session not completed again', async () => {
+  const { sync, db } = setup();
+  await sync.snapshotSession('sess-1', aggregates);
+  const q = writesTo(db, 'posture_sessions', 'update')[0];
+  assert.equal(eqs(q).id, 'sess-1');
+  assert.equal(eqs(q).is_completed_session, false, 'only updates a session that is still running');
+});
+
+test('endSession reports whether the completed save reached Supabase', async () => {
+  assert.equal(await setup().sync.endSession('sess-1', aggregates), true);
+  const failing = setup((q) => (opArg(q, 'update') ? { data: null, error: { message: 'offline' } } : { data: [] }));
+  assert.equal(await failing.sync.endSession('sess-1', aggregates), false);
+});
+
 // ── daily rebuild ───────────────────────────────────────────────────────────
 
 test('rebuildDailyFromSessions sums completed sessions for the local day (and no longer writes the retired s’core)', async () => {

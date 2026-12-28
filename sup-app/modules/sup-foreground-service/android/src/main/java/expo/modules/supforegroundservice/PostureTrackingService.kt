@@ -83,6 +83,14 @@ class PostureTrackingService : Service() {
     super.onDestroy()
   }
 
+  // The user swiped s'up away from recent apps. This service keeps the process
+  // (and the JS session) alive, so without this the session would carry on
+  // tracking with the app closed. Tell JS, which ends and saves it right now.
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    onAppClosed?.invoke()
+    super.onTaskRemoved(rootIntent)
+  }
+
   private fun ensureChannel() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = getSystemService(NotificationManager::class.java)
@@ -132,6 +140,9 @@ class PostureTrackingService : Service() {
   }
 
   companion object {
+    // Set by SupForegroundServiceModule while the JS app is loaded.
+    @Volatile var onAppClosed: (() -> Unit)? = null
+
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY  = "body"
     const val ACTION_REPOST = "expo.modules.supforegroundservice.REPOST"
