@@ -12,7 +12,7 @@ This first version adds a third mode in the second tab and an independent guided
 6. Lower slowly, reverse direction, and return to standing. Test five cycles, shallow movements, forward bends, and sit-to-stands separately. Record which movements are counted.
 7. End s’quat to see the count and a compact back-form percentage summary. Completed reps are saved locally after each rep, so reopening the app restores the latest recorded session without resuming tracking. Starting another session resets the live count; its first completed rep replaces the saved summary. Calibration is saved separately.
 
-Keep the app in the foreground. Backgrounding, disconnection, or a packet gap discards the incomplete attempt. After reconnecting, make a fresh down-and-up movement; an interrupted movement does not count. Signed-in sessions sync to Supabase. Squat sessions do not yet award XP or run a background Live Activity.
+Tracking continues when the app is backgrounded while both s’pots deliver readings and the operating system keeps the app running. A disconnect or packet gap discards the incomplete attempt; make a fresh down-and-up movement after readings resume. Signed-in sessions sync to Supabase. Squats award XP and the session shows live status on supported devices. If the operating system terminates the process, the saved session is closed on relaunch rather than resumed; closed-app movement cannot be recovered.
 
 ## Detection and illustration
 
@@ -28,7 +28,7 @@ Keep the app in the foreground. Backgrounding, disconnection, or a packet gap di
 The schema is recorded in `supabase/migrations/202612160001_squat_sessions.sql`, matching the tables created manually in SQL Editor. No new database changes are required if that SQL has already been run. The migration can also be applied to an empty project or those existing tables.
 
 - Start allocates a UUID and writes a `squat_sessions` row. The UUID is persisted before uploading; retries upsert the same row.
-- A completed rep, 20 seconds of live readings, backgrounding/disconnection, and End trigger snapshots. Local recovery snapshots also save every 5 seconds of live readings. Tracked duration includes standing/rest while both sensors stream in the foreground, but excludes background/disconnected gaps.
+- A completed rep, 20 seconds of live readings, disconnection, and End trigger snapshots. Local recovery snapshots also save every 5 seconds of live readings. Tracked duration includes standing/rest while both sensors stream in the foreground or background, but excludes gaps in sensor readings.
 - `form_counts` holds rep counts for the seven internal posture states. It is not time spent in each state. Percentages are computed from these counts.
 - Each successful session save is followed by a rebuild of `squat_daily` from all sessions that started on the same phone-local day, including partial progress in running sessions. Daily totals are recomputed rather than incremented. Start-day bounds are stored with the queued session so an offline retry after travel uses its original day.
 - Unsent snapshots are retained in `sup_squat_outbox_v1:<userId>` and retried every 20 seconds while the app runs and at the next launch/sign-in. Session and daily writes must both succeed before a completed entry is removed. Writes from this phone are serialized; newer totals cannot be overwritten by an older in-flight snapshot.
@@ -41,7 +41,7 @@ Phone verification before merging:
 2. Perform three detected squats, then End. Confirm the same row has `squat_count = 3`, `is_completed_session = true`, and form counts totaling three.
 3. Confirm `squat_daily` contains the same totals for the start day. Repeat a session: the daily row should combine both sessions, not duplicate snapshots.
 4. Disable internet (keep Bluetooth connected), perform and end another session, then restore internet. Within a retry interval, confirm one additional session and the correct daily totals. Repeat after fully closing/reopening the app while offline.
-5. Background the app or disconnect a sensor for 30 seconds mid-session. Resume, then End. Confirm the gap did not add 30 seconds to tracked duration.
+5. Background the app while both sensors stay connected, perform squats, then return and End. Confirm the count, replay and tracked duration include the background activity. Repeat with a sensor disconnected for 30 seconds: verify that the disconnected gap is excluded and an incomplete rep is not counted.
 
 ## Validation
 

@@ -89,6 +89,17 @@ test("a s'quat session gets the same live notification, timed from when the mode
   assert.equal(c.updates.length, sent, 'nothing after the mode ends');
 });
 
+test("background s'quat packets update live reps without a screen render", () => {
+  const c = component(); c.render();
+  c.imu.activeMode = 'squat'; c.imu.squat = { reading: null }; c.render();
+  c.clock.advance(300);
+  c.imu.live({ mode: 'squat', state: 'slouched', squatReps: 15, sessionStartTimeMs: START });
+  c.clock.advance(300);
+  assert.match(c.updates.at(-1).body, /spine rounding · 15 s'quats · 5 xp so far/);
+  c.render(); c.clock.advance(300);
+  assert.match(c.updates.at(-1).body, /15 s'quats/, 'an unrelated render does not restore stale screen state');
+});
+
 // ─── Updating the foreground service's notification ──────────────────────────
 
 test('a running session puts its live status into the foreground service notification', () => {

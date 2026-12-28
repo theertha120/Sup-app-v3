@@ -25,6 +25,18 @@ test('squat cycles run separately from desk and stroll, end preserves summary',a
  s.ctx().endMode();s.rerender();s.cycle();assert.equal(s.ctx().activeMode,null);assert.equal(s.ctx().squat.reading.cycles.length,1);
  s.ctx().startMode('squat');s.rerender();s.rerender();assert.equal(s.ctx().squat.reading,null);
 });
+test('ending a signed-in squat session generates a squat coach summary',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();
+ s.ctx().endMode();s.rerender();await flush();s.rerender();
+ assert.equal(s.ctx().squat.coachSummary?.status,'ready');
+ assert.equal(s.ctx().squat.coachSummary?.message,'squat summary');
+ const saved=JSON.parse(s.storage.store.get('sup_squat_last_session_v1:user-1'));
+ assert.equal(saved.coachSummary.message,'squat summary');
+ assert.equal(saved.cycles.length,1);
+ const reopened=setupImu({autoDesk:false,storage:s.storage});await flush();reopened.rerender();
+ assert.equal(reopened.ctx().squat.coachSummary?.message,'squat summary');
+ assert.equal(reopened.ctx().squat.reading.cycles.length,1);
+});
 test('disconnect and stale packets cannot complete an interrupted cycle',async()=>{
  const s=await setup();s.ctx().startMode('squat');s.rerender();s.stream(600);s.stream(1000,-40);
  s.dropped('bottom');s.rerender();s.clock.advance(2000);s.rerender();assert.equal(s.ctx().squat.available,false);
@@ -197,17 +209,37 @@ test('cloud session starts, snapshots and finalizes one ID then rebuilds its day
  assert.equal(s.calls.squatRebuild.at(-1).completed,true);
  assert.equal(s.calls.start.length,0);assert.equal(s.calls.strollStart.length,0);
 });
-test('background and disconnect pauses preserve completed reps but exclude gaps from cloud duration',async()=>{
+test('background packets count reps and time; a real disconnect gap remains excluded',async()=>{
  const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();await flush();
- s.background();await flush();const before=s.calls.squatSave.at(-1).totalDurationMs;
- s.stream(30000,-40);await flush();assert.equal(s.calls.squatSave.at(-1).totalDurationMs,before);
- s.active();s.stream(1000);s.dropped('bottom');s.rerender();await flush();
- const disconnected=s.calls.squatSave.at(-1).totalDurationMs;
+ s.background();s.cycle();s.stream(22000);await flush();
+ const inBackground=s.calls.squatSave.at(-1);
+ assert.equal(inBackground.squatCount,2);assert.ok(inBackground.totalDurationMs>=25000);
+ assert.equal(s.ctx().squat.reading.cycles.length,1,'screen state stays quiet while backgrounded');
+ s.active();s.rerender();assert.equal(s.ctx().squat.reading.cycles.length,2);
+ s.dropped('bottom');s.rerender();await flush();const disconnected=s.calls.squatSave.at(-1).totalDurationMs;
  s.clock.advance(30000);s.connected('bottom');s.rerender();s.stream(1000);
  s.ctx().endMode();s.rerender();await flush();
- const end=s.calls.squatSave.at(-1);assert.equal(end.squatCount,1);
+ const end=s.calls.squatSave.at(-1);assert.equal(end.squatCount,2);
  assert.ok(end.totalDurationMs-disconnected<=1000);
- assert.ok(end.totalDurationMs-before<=2000);
+});
+test('a rep can cross the background boundary and appears in the replay and live status',async()=>{
+ const s=await setup();const statuses=[];s.ctx().registerLiveStatus(value=>statuses.push(value));
+ s.ctx().startMode('squat');s.rerender();s.stream(600);
+ for(let d=0;d>=-40;d-=2)s.stream(100,d);
+ s.background();s.stream(600,-40);
+ for(let d=-40;d<=0;d+=2)s.stream(100,d);
+ s.stream(800);await flush();
+ assert.equal(statuses.filter(x=>x.mode==='squat').at(-1).squatReps,1);
+ s.active();s.rerender();assert.equal(s.ctx().squat.reading.cycles.length,1);
+ s.ctx().endMode();s.rerender();await flush();s.rerender();
+ const samples=s.ctx().squat.replay.samples;
+ assert.equal(samples.at(-1).reps,1);assert.ok(!samples.some(sample=>sample.gap));
+});
+test('a missing packet gap while backgrounded cannot complete an interrupted rep',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.stream(600);s.stream(1000,-40);
+ s.background();s.clock.advance(3000);s.stream(1000,0);s.active();s.rerender();
+ assert.equal(s.ctx().squat.reading.cycles.length,0);
+ s.cycle();assert.equal(s.ctx().squat.reading.cycles.length,1);
 });
 test('switching modes finalizes squat and a later start gets a fresh session ID',async()=>{
  const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();await flush();
@@ -245,4 +277,17 @@ test('squat reconnect choice keeps the same session and excludes the disconnecte
  s.clock.advance(30000);s.connected('bottom');s.rerender();s.cycle();await flush();
  assert.equal(s.calls.squatSave.at(-1).id,id);assert.equal(s.calls.squatSave.at(-1).squatCount,2);
  assert.ok(s.calls.squatSave.at(-1).totalDurationMs<15000);
+});
+
+test('squat replay records movement and gaps, then restores the latest trace after reopening',async()=>{
+ const s=await setup();s.ctx().startMode('squat');s.rerender();s.cycle();
+ s.dropped('bottom');s.rerender();s.clock.advance(2000);s.connected('bottom');s.rerender();s.cycle();
+ s.ctx().endMode();s.rerender();await flush();s.rerender();
+ const replay=s.ctx().squat.replay;
+ assert.ok(replay.samples.length>2);
+ assert.ok(replay.samples.some(sample=>sample.progress>0.3));
+ assert.ok(replay.samples.some(sample=>sample.gap));
+ assert.equal(replay.samples.at(-1).reps,2);
+ const reopened=setupImu({autoDesk:false,storage:s.storage});await flush();reopened.rerender();
+ assert.equal(reopened.ctx().squat.replay.samples.at(-1).reps,2);
 });

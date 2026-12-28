@@ -2,7 +2,7 @@ import { supabase } from "@/src/lib/supabase";
 import { captureFunctionError } from "@/src/lib/sentry";
 import {
   AIProvider, InsightColor, SessionInsightData, SessionInsightResult, SessionSummaryData, SessionSummaryResult,
-  StrollInsightData, StrollSummaryData,
+  StrollInsightData, StrollSummaryData, SquatInsightData,
 } from "./aiProvider";
 
 // Prompt-building and the actual Claude call live server-side, in
@@ -21,8 +21,8 @@ import {
 // `mode` picks the prompt: left out for s'it (what older deployments of the
 // function expect), "walk" for s'troll.
 async function invokeCoach<TResult>(
-  kind: "insight" | "summary",
-  data: SessionInsightData | SessionSummaryData | StrollInsightData | StrollSummaryData,
+  kind: "insight" | "summary" | "squat_insight" | "squat_summary",
+  data: SessionInsightData | SessionSummaryData | StrollInsightData | StrollSummaryData | SquatInsightData,
   mode?: "walk",
 ): Promise<TResult> {
   const { data: result, error } = await supabase.functions.invoke("session-coach", {
@@ -45,6 +45,16 @@ function normaliseResult(result: { color?: string; message?: string }): { color:
 export const claudeProvider: AIProvider = {
   async getSessionInsight(data: SessionInsightData): Promise<SessionInsightResult> {
     const result = await invokeCoach<{ color?: string; message?: string }>("insight", data);
+    return normaliseResult(result);
+  },
+
+  async getSquatInsight(data: SquatInsightData): Promise<SessionInsightResult> {
+    const result = await invokeCoach<{ color?: string; message?: string }>("squat_insight", data);
+    return normaliseResult(result);
+  },
+
+  async getSquatSummary(data: SquatInsightData): Promise<SessionSummaryResult> {
+    const result = await invokeCoach<{ color?: string; message?: string }>("squat_summary", data);
     return normaliseResult(result);
   },
 

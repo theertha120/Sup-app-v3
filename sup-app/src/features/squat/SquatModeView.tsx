@@ -6,9 +6,14 @@ import { POSTURE_LABELS } from '../../lib/imuParser';
 import { colours } from '../../../theme/colours';
 import SquatFigure from './SquatFigure';
 import SquatSessionSummary from './SquatSessionSummary';
+import SquatUpdate from './SquatUpdate';
 import { PHASE_LABELS } from './squatTracker';
-export default function SquatModeView({ onStart }: {
+import type { useSquatUpdateHistory } from './useSquatUpdateHistory';
+export default function SquatModeView({ onStart, sensorReadings, updateHistory, onScrubbingChange }: {
     onStart: () => void;
+    sensorReadings?: React.ReactNode;
+    updateHistory: ReturnType<typeof useSquatUpdateHistory>;
+    onScrubbingChange?: (dragging: boolean) => void;
 }) {
     const { squat, activeMode, endMode, bothConnected } = useIMUContext();
     const running = activeMode === 'squat', live = running && squat.available && bothConnected;
@@ -19,20 +24,19 @@ export default function SquatModeView({ onStart }: {
     <View style={styles.card}>
       {running && <Text style={styles.title}>{!live ? 'waiting for live readings' : r ? PHASE_LABELS[r.phase] : 'ready'}</Text>}
       <SquatFigure height={240} progress={live && r ? r.progress : 0} state={state} color={live ? color : colours.primary}/>
-      <View style={styles.counter}>
+      {running && <View style={styles.counter}>
         <Text style={styles.count}>{r?.cycles.length ?? 0}</Text>
-        <Text style={styles.text}>{!running && r ? 'last session' : 'squats'}</Text>
-      </View>
+        <Text style={styles.text}>squats</Text>
+      </View>}
       {live && r && <Text style={styles.text}>back form · {POSTURE_LABELS[r.form]}</Text>}
-      {!running && !squat.baseline && <Text style={styles.text}>{bothConnected ? 'tap ‘calibration needed’ above to calibrate s’quat.' : 'connect both s’pots to begin.'}</Text>}
+      {!running && <Text style={styles.text}>{!bothConnected ? 'connect both s’pots to begin.' : !squat.baseline ? 'tap ‘calibration needed’ above to calibrate s’quat.' : activeMode ? 'another mode is running. tap ‘switch to s’quat’ to start tracking your squatting posture.' : 'tap ‘start s’quat’ to start tracking your squatting posture.'}</Text>}
     </View>
-    {running ? <>
-      <PressFeedback style={styles.button} onPress={endMode}><Text style={styles.buttonText}>end s’quat</Text></PressFeedback>
-    </> : squat.baseline ? <>
+    {!running && bothConnected && squat.baseline ? <>
       <PressFeedback style={[styles.button, !canStart && { opacity: 0.4 }]} disabled={!canStart} onPress={onStart}><Text style={styles.buttonText}>{activeMode ? 'switch to s’quat' : 'start s’quat'}</Text></PressFeedback>
-      {!canStart && <Text style={styles.text}>connect both s’pots and wait for live readings.</Text>}
     </> : null}
-    {!running && !!r?.cycles.length && <SquatSessionSummary cycles={r.cycles}/>}
+    <SquatUpdate active={running} cycles={r?.ready ? r.cycles : []} onUpdate={squat.recordUpdate} onEnd={endMode} updateHistory={updateHistory}
+      sensorReadings={sensorReadings}
+      summary={!running && (!!r?.cycles.length || squat.coachSummary || squat.replay) ? <SquatSessionSummary cycles={r?.cycles ?? []} coachSummary={squat.coachSummary} replay={squat.replay} onScrubbingChange={onScrubbingChange} /> : null} />
     {!!squat.syncError && <Text style={styles.note}>{squat.syncError}</Text>}
     {!!squat.sessionError && <Text style={styles.note}>{squat.sessionError}</Text>}
   </View>;
