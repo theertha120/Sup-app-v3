@@ -6,6 +6,7 @@ import { useAuth } from "./AuthContext";
 import { captureError } from "../lib/sentry";
 import { toLocalDateKey } from "../lib/dateKey";
 import { createLeaderboardSource } from "../services/social/leaderboardPageService";
+import { withDemoUsers } from "../services/social/demoLeaderboardUsers";
 import { supabase } from "../lib/supabase";
 import { subscribeToFriendChanges } from "../services/social/friendService";
 import { subscribeToXpChanges } from "../services/xp/xpService";
@@ -34,7 +35,7 @@ function useAccountBoard() {
   const [, render] = useState(0);
   const [avatar, setAvatar] = useState<{ userId: string; value: string | undefined; override: boolean } | null>(null);
   const store = useMemo(() => userId && isAuthenticated
-    ? new LeaderboardStore(createLeaderboardSource(userId), () => render((n) => n + 1), Date.now, { reportError: (error) => captureError(error, "community-leaderboard") }) : null, [userId, isAuthenticated]);
+    ? new LeaderboardStore(withDemoUsers(createLeaderboardSource(userId), userId), () => render((n) => n + 1), Date.now, { reportError: (error) => captureError(error, "community-leaderboard") }) : null, [userId, isAuthenticated]);
   useEffect(() => { store?.activate(); return () => store?.dispose(); }, [store]);
   // Warm the Community summary and the Week board (Everyone and Friends) right
   // after login so they open instantly. Same queries as the screens'

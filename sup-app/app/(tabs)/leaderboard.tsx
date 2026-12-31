@@ -7,7 +7,7 @@ import {
   ScrollView,
   Image,
 } from "react-native";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import { useFonts } from "expo-font";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -70,6 +70,7 @@ export default function LeaderboardScreen() {
   const [scope, setScope] = useState<Scope>("everyone");
   // The user whose profile popup is open (tap a podium slot or rank chip).
   const [profileUser, setProfileUser] = useState<PopupUser | null>(null);
+  const openProfile = useCallback((user: PopupUser) => setProfileUser(user), []);
   const {
     entries,
     ownEntry,
@@ -171,7 +172,7 @@ export default function LeaderboardScreen() {
                   badgeColor={BADGE_COLORS.bronze}
                   style={styles.podiumThird}
                   isCurrentUser={userId === top3[2].user.id}
-                  onPress={() => setProfileUser(top3[2].user)}
+                  onPress={() => openProfile(top3[2].user)}
                 />
               )}
               {top3[1] && (
@@ -182,7 +183,7 @@ export default function LeaderboardScreen() {
                   badgeColor={BADGE_COLORS.silver}
                   style={styles.podiumSecond}
                   isCurrentUser={userId === top3[1].user.id}
-                  onPress={() => setProfileUser(top3[1].user)}
+                  onPress={() => openProfile(top3[1].user)}
                 />
               )}
               {top3[0] && (
@@ -194,7 +195,7 @@ export default function LeaderboardScreen() {
                   style={styles.podiumFirst}
                   nameStyle={styles.podiumFirstName}
                   isCurrentUser={userId === top3[0].user.id}
-                  onPress={() => setProfileUser(top3[0].user)}
+                  onPress={() => openProfile(top3[0].user)}
                 />
               )}
             </View>
@@ -208,7 +209,7 @@ export default function LeaderboardScreen() {
                     rank={entry.rank}
                     entry={entry}
                     isCurrentUser={userId ? entry.user.id === userId : false}
-                    onPress={() => setProfileUser(entry.user)}
+                    onPress={() => openProfile(entry.user)}
                   />
                 ))}
               </View>
@@ -217,7 +218,7 @@ export default function LeaderboardScreen() {
             {/* ── your rank ── */}
             {showOwnRankCard && ownEntry && (
               <View style={[styles.list, styles.ownRankList]}>
-                <LeaderboardChip rank={ownEntry.rank} entry={ownEntry} isCurrentUser onPress={() => setProfileUser(ownEntry.user)} />
+                <LeaderboardChip rank={ownEntry.rank} entry={ownEntry} isCurrentUser onPress={() => openProfile(ownEntry.user)} />
               </View>
             )}
           </>
@@ -309,7 +310,7 @@ function PodiumSlot({ entry, rank, size, badgeColor, style, nameStyle, isCurrent
           defaultAvatarBackgroundColor="#D9D9D9"
         />
         <View style={[styles.podiumBadge, { backgroundColor: badgeColor }]}>
-          <Text style={styles.podiumBadgeText}>{rank}</Text>
+          <Text style={styles.podiumBadgeText} numberOfLines={1}>{rank}</Text>
         </View>
       </View>
       <Text
@@ -347,7 +348,7 @@ function LeaderboardChip({ rank, entry, isCurrentUser, onPress }: LeaderboardChi
           defaultAvatarBackgroundColor="#D9D9D9"
         />
         <View style={[styles.chipBadge, { backgroundColor: badgeColor }]}>
-          <Text style={styles.chipBadgeText}>{rank}</Text>
+          <Text style={styles.chipBadgeText} numberOfLines={1}>{rank}</Text>
         </View>
       </View>
       <Text style={[styles.chipName, isCurrentUser && styles.chipNameCurrentUser]}>
@@ -470,12 +471,14 @@ const styles = StyleSheet.create({
     left: "50%",
     marginLeft: -75, // half of size (150)
   },
+  // Grows into a pill for 2+ digit ranks instead of clipping them.
   podiumBadge: {
     position: "absolute",
     top: -4,
     left: -4,
-    width: 26,
+    minWidth: 26,
     height: 26,
+    paddingHorizontal: 5,
     borderRadius: 13,
     justifyContent: "center",
     alignItems: "center",
@@ -486,6 +489,8 @@ const styles = StyleSheet.create({
     fontFamily: "Agrandir-GrandHeavy",
     fontSize: 12,
     color: "#FFFFFF",
+    includeFontPadding: false,
+    textAlign: "center",
   },
   podiumName: {
     fontFamily: "Agrandir-GrandHeavy",
@@ -535,12 +540,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
   },
+  // Grows into a pill for 2+ digit ranks instead of clipping them.
   chipBadge: {
     position: "absolute",
     top: -6,
     left: -8,
-    width: 22,
+    minWidth: 22,
     height: 22,
+    paddingHorizontal: 4,
     borderRadius: 11,
     justifyContent: "center",
     alignItems: "center",
@@ -551,6 +558,8 @@ const styles = StyleSheet.create({
     fontFamily: "Agrandir-GrandHeavy",
     fontSize: 11,
     color: "#FFFFFF",
+    includeFontPadding: false,
+    textAlign: "center",
   },
   chipName: {
     fontFamily: "Agrandir-GrandHeavy",

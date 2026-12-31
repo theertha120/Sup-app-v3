@@ -239,7 +239,7 @@ test('Community renders a loading message and header without waiting for fonts',
   const fn = file.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'LeaderboardScreen');
   const deps = {
     React: { createElement: (type, props, ...children) => ({ type, props, children }) },
-    useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {},
+    useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {}, useCallback: (fn) => fn,
     useAuth: () => ({ userId: 'me' }), useRouter: () => ({}), useTutorial: () => ({ tutorialStep: null }),
     useSafeAreaInsets: () => ({ bottom: 0 }), useFonts: () => [false], require: () => 1,
     useLeaderboard: () => ({ entries: [], ownEntry: null, friendCount: 0, isLoading: true, error: null }),
@@ -325,8 +325,9 @@ test('login preloads the Community summary and the Week board, for Everyone and 
   } });
   mount(() => mod.LeaderboardProvider({ children: null })).render();
   await flush();
+  // Everyone reads whole pages: demo users are merged in and re-ranked (demoLeaderboardUsers.ts).
   assert.deepEqual(requested.sort(), [
-    'everyone:day:0:5', 'everyone:week:0:50', 'friends:day:0:5', 'friends:week:0:50',
+    'everyone:day:0:50', 'everyone:week:0:50', 'friends:day:0:5', 'friends:week:0:50',
   ]);
 });
 

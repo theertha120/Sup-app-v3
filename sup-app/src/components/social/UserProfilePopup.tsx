@@ -12,6 +12,8 @@ import { LevelTile, OverviewTiles } from "@/src/components/profile/ProfileTiles"
 import { fetchProfileSummary, type ProfileSummary } from "@/src/services/user/profileSummaryService";
 import { displayName } from "@/src/utils/displayName";
 import { captureError } from "@/src/lib/sentry";
+import { toLocalDateKey } from "@/src/lib/dateKey";
+import { demoProfileSummary, isDemoUser } from "@/src/services/social/demoLeaderboardUsers";
 
 const PRIMARY_TEXT = "#1D014A";
 const ACCENT = "#5222AE";
@@ -36,11 +38,18 @@ export default function UserProfilePopup({ user, isCurrentUser = false, onClose 
   // Bumped per load and per user; a late answer for someone else is dropped.
   const loadIdRef = useRef(0);
   const userId = user?.id ?? null;
+  const userRef = useRef(user);
+  userRef.current = user;
 
   const load = useCallback(() => {
     if (!userId) return;
     const loadId = ++loadIdRef.current;
     setError(false);
+    // Demo leaderboard users have a made-up card; nothing to load.
+    if (isDemoUser(userId) && userRef.current) {
+      setSummary(demoProfileSummary(userRef.current, toLocalDateKey()));
+      return;
+    }
     fetchProfileSummary(userId)
       .then((result) => { if (loadId === loadIdRef.current) setSummary(result); })
       .catch((err) => {
