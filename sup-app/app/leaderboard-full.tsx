@@ -50,6 +50,7 @@ export default function FullLeaderboardScreen() {
   const [scope, setScope] = useState<Scope>("everyone");
   // The user whose profile popup is open (tap a row).
   const [profileUser, setProfileUser] = useState<PopupUser | null>(null);
+  const openProfile = useCallback((user: PopupUser) => setProfileUser(user), []);
   const listRef = useRef<FlatList<LeaderboardEntry>>(null);
   useEffect(() => { listRef.current?.scrollToOffset({ offset: 0, animated: false }); }, [scope, period]);
 
@@ -68,7 +69,7 @@ export default function FullLeaderboardScreen() {
   } = useLeaderboard(scope, period);
 
   const renderItem = useCallback(({ item }: { item: LeaderboardEntry }) =>
-    <LeaderboardRow rank={item.rank} entry={item} isCurrentUser={item.user.id === userId} onOpen={setProfileUser} />, [userId]);
+    <LeaderboardRow rank={item.rank} entry={item} isCurrentUser={item.user.id === userId} onOpen={openProfile} />, [userId, openProfile]);
   const showFriends = scope !== "friends" || friendCount > 0;
   const emptyMessage = isLoading ? "Loading leaderboard…" : error
     ?? (!showFriends ? "you haven't added any friends yet — add some from the profile menu to see them here." : "No posture data for this period yet.");
@@ -189,7 +190,7 @@ const LeaderboardRow = React.memo(function LeaderboardRow({ rank, entry, isCurre
         {medal ? (
           <Text style={styles.medal}>{medal}</Text>
         ) : (
-          <Text style={[styles.rank, isCurrentUser && styles.currentUserText]}>{rank}</Text>
+          <Text style={[styles.rank, isCurrentUser && styles.currentUserText]} numberOfLines={1} adjustsFontSizeToFit>{rank}</Text>
         )}
       </View>
 
@@ -300,7 +301,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#AB99FA",
   },
   rankContainer: {
-    width: 30,
+    width: 36,
     alignItems: "center",
   },
   rank: {
