@@ -32,8 +32,8 @@ export const DEMO_USERS_ENABLED = true;
 const DEMO_ID_PREFIX = "demo-user-";
 
 const DEMO_USERNAMES = [
-  "mira.k", "jonah_w", "priya.s", "leo.m", "ana_r", "kai.t", "zoe.b", "ravi_p", "ellie.j", "sam_o",
-  "noor.h", "theo.l", "maya_c", "felix.d", "isla.v", "arjun.n", "chloe_g", "dev.a", "lucy.f", "omar_z",
+  "mira", "jonah888", "priya", "leo", "ana", "kai07", "zoe_", "ravi", "ellie", "sam",
+  "noor", "theo21", "maya", "felix", "isla", "arjun99", "chloe", "dev", "lucy_", "omar",
 ];
 
 // Typical daily XP; zeros make some of them skip days like real people do.
